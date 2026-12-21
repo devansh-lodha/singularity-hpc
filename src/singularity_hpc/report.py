@@ -7,10 +7,12 @@ import logging
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from singularity_hpc.slurm import ActiveJob, FinishedJob, parse_slurm_time
+from singularity_hpc.parsers import parse_slurm_time
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
+
+    from singularity_hpc.models import ActiveJob, FinishedJob
 
 NO_OUTPUT_WARN_SECONDS = 5 * 60
 QUIET_WARN_SECONDS = 30 * 60
@@ -27,7 +29,6 @@ BAD_TERMINAL_STATES = frozenset(
         "TIMEOUT",
     }
 )
-
 
 STUCK_PENDING_REASONS = frozenset(
     {
@@ -53,6 +54,13 @@ class ReportLine:
     lasting: bool = True
 
 
+def _cancel_hint_id(job_id: str) -> str:
+    """Return a valid `stop` target ID even for collapsed pending arrays (`8000_[0-11%2]`)."""
+    if "_[" in job_id:
+        return job_id.split("_[", 1)[0]
+    return job_id
+
+
 def format_active_job(
     job: ActiveJob,
     probe: tuple[bool, int, str] | None = None,
@@ -70,10 +78,11 @@ def format_active_job(
     if job.state == "PENDING" and job.reason and job.reason != "None":
         reason = job.reason.strip("()")
         if reason in STUCK_PENDING_REASONS:
+            stop_id = _cancel_hint_id(job.job_id)
             lines.append(
                 ReportLine(
                     f"job {job.job_id} ({job.name}): cannot start ({reason}); inspect or cancel "
-                    f"with 'singularity-hpc stop {job.job_id}'",
+                    f"with 'singularity-hpc stop {stop_id}'",
                     level=logging.WARNING,
                     lasting=True,
                 )

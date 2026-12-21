@@ -7,9 +7,10 @@ import logging
 import shlex
 from typing import TYPE_CHECKING
 
-from singularity_hpc.guards import check_clean_target, submission_lock
-from singularity_hpc.queries import fetch_active_jobs, is_project_job
+from singularity_hpc.guards import check_clean_target
+from singularity_hpc.queries import fetch_active_jobs, select_project_active
 from singularity_hpc.ssh import Session, run_remote
+from singularity_hpc.state import submission_lock
 
 if TYPE_CHECKING:
     import argparse
@@ -18,11 +19,7 @@ logger = logging.getLogger(__name__)
 
 
 def run_clean(session: Session, args: argparse.Namespace) -> None:
-    """Delete an allowed scratch, log, or code-snapshot path inside the active project.
-
-    Raises:
-        ValueError: If the path is protected or active project jobs block deletion.
-    """
+    """Delete an allowed scratch, log, or code-snapshot path inside the active project."""
     target, needs_idle = check_clean_target(session.layout, args.path)
     deletion = shlex.join(["rm", "-rf", "--", target])
 
@@ -30,11 +27,9 @@ def run_clean(session: Session, args: argparse.Namespace) -> None:
         run_remote(session, [deletion])
     else:
         with submission_lock():
-            active = [
-                job
-                for job in fetch_active_jobs(session)
-                if is_project_job(job.work_dir, job.stdout_path, session.layout)
-            ]
+            active = select_project_active(
+                fetch_active_jobs(session), session.layout, include_all=False
+            )
             if active:
                 ids = ", ".join(job.job_id for job in active)
                 msg = (

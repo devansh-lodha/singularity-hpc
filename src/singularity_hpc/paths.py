@@ -1,11 +1,5 @@
 # Copyright 2026 Devansh Lodha. MIT License.
-"""Remote workspace layout and local state path helpers.
-
-On Singularity, all managed files live under `/home/<user>/singularity-hpc/`:
-- `bin/`: shared checksum-verified `uv` binary.
-- `cache/`: shared uv, Python, Hugging Face, Torch, and XDG caches.
-- `projects/<project>/`: isolated per-project `code/`, `logs/`, `temp/`, and `outputs/`.
-"""
+"""Remote workspace layout, strict path confinement, and private local state paths."""
 
 from __future__ import annotations
 
@@ -28,7 +22,7 @@ class RemoteLayout:
 
     @property
     def cache_dir(self) -> str:
-        """Shared cache directory across projects to respect the 500 GB soft quota."""
+        """Shared cache directory across projects to respect the 500 GiB soft quota."""
         return f"{self.base}/cache"
 
     @property
@@ -58,20 +52,14 @@ class RemoteLayout:
 
 
 def resolve_inside(root: str, relative: str) -> str:
-    """Resolve `relative` strictly inside `root` without allowing traversal or root targeting.
-
-    Args:
-        root: Absolute POSIX root directory on the cluster.
-        relative: Relative POSIX path under `root`.
-
-    Returns:
-        Normalized absolute POSIX path inside `root`.
+    """Resolve `relative` strictly inside `root` without traversal or control characters.
 
     Raises:
-        ValueError: If `relative` is absolute, contains `..` or NUL bytes, or names `root` itself.
+        ValueError: If `relative` contains control chars (including NUL/CR/LF), is absolute,
+            contains `..`, or names `root` itself.
     """
-    if "\x00" in relative:
-        msg = "path contains a NUL byte"
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in relative):  # noqa: PLR2004
+        msg = f"{relative!r} contains control characters"
         raise ValueError(msg)
     rel = PurePosixPath(relative)
     if rel.is_absolute() or ".." in rel.parts:
@@ -84,13 +72,16 @@ def resolve_inside(root: str, relative: str) -> str:
 
 
 def local_state_dir() -> Path:
-    """Return the local state folder for audit logs, locks, and pull staging."""
+    """Return the local state folder (`0o700`) for audit logs, locks, staging, and backups."""
     override = os.environ.get("SINGULARITY_HPC_STATE_DIR")
     if override is not None and override:
-        return Path(override)
-    xdg = os.environ.get("XDG_STATE_HOME")
-    base = Path(xdg) if xdg is not None and xdg else Path.home() / ".local" / "state"
-    return base / "singularity-hpc"
+        state_dir = Path(override)
+    else:
+        xdg = os.environ.get("XDG_STATE_HOME")
+        base = Path(xdg) if xdg is not None and xdg else Path.home() / ".local" / "state"
+        state_dir = base / "singularity-hpc"
+    state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    return state_dir
 
 
 def action_log_path() -> Path:
@@ -106,3 +97,8 @@ def submission_lock_path() -> Path:
 def staging_root_path() -> Path:
     """Return the local staging directory used for atomic verified pulls."""
     return local_state_dir() / "staging"
+
+
+def replaced_backup_dir() -> Path:
+    """Return the local backup directory used by `pull --replace`."""
+    return local_state_dir() / "replaced"

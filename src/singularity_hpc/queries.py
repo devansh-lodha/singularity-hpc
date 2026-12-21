@@ -1,5 +1,5 @@
 # Copyright 2026 Devansh Lodha. MIT License.
-"""Read-only Slurm and Lustre remote queries shared across actions."""
+"""Batched read-only Slurm, Lustre, and log-probe queries over SSH."""
 
 from __future__ import annotations
 
@@ -7,14 +7,11 @@ import shlex
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
-from singularity_hpc.slurm import (
+from singularity_hpc.parsers import (
+    PROBE_MARKER,
     SACCT_FIELDS,
     SQUEUE_FORMAT,
-    ActiveJob,
-    FinishedJob,
-    LustreQuota,
-    NodeStatus,
-    QosLimits,
+    parse_log_probes,
     parse_lustre_quota,
     parse_nodes,
     parse_qos,
@@ -26,60 +23,82 @@ from singularity_hpc.ssh import Session, capture_remote
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from singularity_hpc.models import (
+        ActiveJob,
+        FinishedJob,
+        LustreQuota,
+        NodeStatus,
+        QosLimits,
+    )
     from singularity_hpc.paths import RemoteLayout
 
 SECTION_MARKER = "==SINGULARITY-HPC-SECTION=="
 
+_ASSOC_CMD = (
+    'sacctmgr -n -P show assoc where user="$USER" format=User,Account,Partition,QOS,DefaultQOS'
+)
+_QOS_CMD = (
+    "sacctmgr -n -P show qos "
+    "format=Name,MaxTRES,MaxTRESPU,MinTRES,MaxWall,MaxJobsPU,MaxSubmitPU,Flags"
+)
+_LFS_CMD = 'if command -v lfs >/dev/null 2>&1; then lfs quota -u "$USER" /iitgn || true; fi'
 
-def fetch_nodes(session: Session) -> list[NodeStatus]:
-    """Query per-node Slurm state from `scontrol show node -o`."""
-    raw = capture_remote(session, ["scontrol show node -o"])
-    return parse_nodes(raw)
+
+def _sep() -> str:
+    return f"printf '%s\\n' {shlex.quote(SECTION_MARKER)}"
 
 
-def fetch_qos(session: Session) -> QosLimits:
-    """Query the authenticated user's live Slurm association and QoS limits."""
-    assoc_cmd = (
-        'sacctmgr -n -P show assoc where user="$USER" format=User,Account,Partition,QOS,DefaultQOS'
-    )
-    qos_cmd = (
-        "sacctmgr -n -P show qos "
-        "format=Name,MaxTRES,MaxTRESPU,MinTRES,MaxWall,MaxJobsPU,MaxSubmitPU,Flags"
-    )
+def fetch_cluster_snapshot(
+    session: Session,
+) -> tuple[list[NodeStatus], QosLimits, list[ActiveJob], LustreQuota | None]:
+    """Fetch nodes, QoS, active jobs, and Lustre quota in a single batched SSH call."""
+    squeue_cmd = f'squeue -h -u "$USER" -O {shlex.quote(SQUEUE_FORMAT)}'
     raw = capture_remote(
         session,
         [
-            assoc_cmd,
-            f"printf '%s\\n' {shlex.quote(SECTION_MARKER)}",
-            qos_cmd,
+            "scontrol show node -o",
+            _sep(),
+            _ASSOC_CMD,
+            _sep(),
+            _QOS_CMD,
+            _sep(),
+            squeue_cmd,
+            _sep(),
+            _LFS_CMD,
         ],
     )
-    assoc_part, _, qos_part = raw.partition(SECTION_MARKER)
-    return parse_qos(assoc_part, qos_part)
+    parts = raw.split(SECTION_MARKER)
+    while len(parts) < 5:  # noqa: PLR2004
+        parts.append("")
+    nodes = parse_nodes(parts[0])
+    qos = parse_qos(parts[1], parts[2], partition=session.config.partition)
+    active = parse_squeue(parts[3])
+    quota = parse_lustre_quota(parts[4])
+    return nodes, qos, active, quota
 
 
-def fetch_lustre_quota(session: Session) -> LustreQuota | None:
-    """Query instant Lustre byte usage and file count on `/iitgn`."""
-    raw = capture_remote(
-        session,
-        ['if command -v lfs >/dev/null 2>&1; then lfs quota -u "$USER" /iitgn || true; fi'],
-    )
-    return parse_lustre_quota(raw)
+def fetch_qos_and_active(session: Session) -> tuple[QosLimits, list[ActiveJob]]:
+    """Fetch live QoS limits and active user jobs in one batched SSH call."""
+    squeue_cmd = f'squeue -h -u "$USER" -O {shlex.quote(SQUEUE_FORMAT)}'
+    raw = capture_remote(session, [_ASSOC_CMD, _sep(), _QOS_CMD, _sep(), squeue_cmd])
+    parts = raw.split(SECTION_MARKER)
+    while len(parts) < 3:  # noqa: PLR2004
+        parts.append("")
+    qos = parse_qos(parts[0], parts[1], partition=session.config.partition)
+    return qos, parse_squeue(parts[2])
 
 
 def fetch_active_jobs(session: Session) -> list[ActiveJob]:
     """Query queued and running Slurm jobs owned by the authenticated user."""
     cmd = f'squeue -h -u "$USER" -O {shlex.quote(SQUEUE_FORMAT)}'
-    raw = capture_remote(session, [cmd])
-    return parse_squeue(raw)
+    return parse_squeue(capture_remote(session, [cmd]))
 
 
 def fetch_finished_jobs(session: Session, *, days: int = 7) -> list[FinishedJob]:
     """Query completed, failed, and cancelled user jobs from `sacct` over the last `days`."""
     since = (datetime.now(UTC) - timedelta(days=days)).strftime("%Y-%m-%d")
     cmd = f'sacct -n -P -u "$USER" -S {shlex.quote(since)} --format={shlex.quote(SACCT_FIELDS)}'
-    raw = capture_remote(session, [cmd])
-    return parse_sacct(raw)
+    return parse_sacct(capture_remote(session, [cmd]))
 
 
 def _canonical_home(path: str) -> str:
@@ -98,15 +117,23 @@ def is_project_job(work_dir: str, stdout_path: str, layout: RemoteLayout) -> boo
     return wd == root or wd.startswith(prefix) or out.startswith(prefix)
 
 
+def select_project_active(
+    active: Sequence[ActiveJob],
+    layout: RemoteLayout,
+    *,
+    include_all: bool,
+) -> list[ActiveJob]:
+    """Filter active jobs to the current project unless `include_all` is True."""
+    if include_all:
+        return list(active)
+    return [j for j in active if is_project_job(j.work_dir, j.stdout_path, layout)]
+
+
 def fetch_log_probes(session: Session, paths: Sequence[str]) -> dict[str, tuple[bool, int, str]]:
-    """Inspect stdout files on the login node: `(exists, quiet_seconds, last_line)`.
+    r"""Inspect stdout files on the login node: `(exists_nonempty, quiet_seconds, last_line)`.
 
-    Args:
-        session: Active SSH session.
-        paths: Absolute remote log paths inside the project workspace.
-
-    Returns:
-        Mapping from path to `(exists_and_nonempty, quiet_seconds, last_nonempty_line)`.
+    Reads only the trailing 8 KiB per file and translates carriage returns (`\r`) to newlines so
+    `tqdm`-style progress bars report the latest frame rather than `0%`.
     """
     unique = [p for p in dict.fromkeys(paths) if p and "%" not in p]
     if not unique:
@@ -114,15 +141,18 @@ def fetch_log_probes(session: Session, paths: Sequence[str]) -> dict[str, tuple[
     lines: list[str] = ['now="$(date +%s)"']
     for path in unique:
         q = shlex.quote(path)
+        tail_cmd = (
+            f"    tail -c 8192 {q} | tr '\\r' '\\n' | awk 'NF {{ line = $0 }} END {{ print line }}'"
+        )
         lines.extend(
             [
-                f"printf '==> %s\\n' {q}",
+                f"printf '%s %s\\n' {shlex.quote(PROBE_MARKER)} {q}",
                 f"if [ -f {q} ]; then",
                 f'  mtime="$(stat -c %Y {q} 2>/dev/null || echo "$now")"',
                 '  quiet="$((now - mtime))"',
                 f"  if [ -s {q} ]; then",
                 '    printf "NONEMPTY %s\\n" "$quiet"',
-                f"    tail -n 20 {q} | awk 'NF {{ line = $0 }} END {{ print line }}'",
+                tail_cmd,
                 "  else",
                 '    printf "EMPTY %s\\n" "$quiet"',
                 "  fi",
@@ -131,31 +161,4 @@ def fetch_log_probes(session: Session, paths: Sequence[str]) -> dict[str, tuple[
                 "fi",
             ]
         )
-    raw = capture_remote(session, lines)
-    return parse_log_probes(raw)
-
-
-def parse_log_probes(raw: str) -> dict[str, tuple[bool, int, str]]:
-    """Parse structured stdout probe output produced by `fetch_log_probes`."""
-    results: dict[str, tuple[bool, int, str]] = {}
-    current_path: str | None = None
-    buffer: list[str] = []
-
-    def flush() -> None:
-        if current_path is None or not buffer:
-            return
-        header = buffer[0].split(None, 1)
-        status = header[0]
-        quiet = int(header[1]) if len(header) > 1 and header[1].isdigit() else 0
-        tail = buffer[1].strip() if len(buffer) > 1 else ""
-        results[current_path] = (status == "NONEMPTY", quiet, tail)
-
-    for line in raw.splitlines():
-        if line.startswith("==> "):
-            flush()
-            current_path = line.removeprefix("==> ").strip()
-            buffer = []
-        else:
-            buffer.append(line)
-    flush()
-    return results
+    return parse_log_probes(capture_remote(session, lines))

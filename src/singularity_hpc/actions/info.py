@@ -6,13 +6,8 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
-from singularity_hpc.queries import (
-    fetch_active_jobs,
-    fetch_lustre_quota,
-    fetch_nodes,
-    fetch_qos,
-)
-from singularity_hpc.slurm import effective_active_usage, format_slurm_time
+from singularity_hpc.parsers import effective_active_usage, format_slurm_time
+from singularity_hpc.queries import fetch_cluster_snapshot
 
 if TYPE_CHECKING:
     import argparse
@@ -27,10 +22,7 @@ logger = logging.getLogger(__name__)
 
 def run_info(session: Session, _args: argparse.Namespace) -> None:
     """Print per-node free GPUs/CPUs/RAM, live user QoS limits, and Lustre usage."""
-    nodes = fetch_nodes(session)
-    qos = fetch_qos(session)
-    active = fetch_active_jobs(session)
-    quota = fetch_lustre_quota(session)
+    nodes, qos, active, quota = fetch_cluster_snapshot(session)
 
     total_free_gpus = sum(n.gpus_free for n in nodes)
     total_gpus = sum(n.gpus_total for n in nodes)

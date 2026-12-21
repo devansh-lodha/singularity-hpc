@@ -8,52 +8,41 @@
 
 A guarded, zero-dependency Python 3.14 CLI and [`agentskills.io`](https://agentskills.io)-compliant Agent Skill for **IIT Gandhinagar's Singularity** Slurm GPU cluster (2 nodes, 8 NVIDIA L40S 48 GB GPUs, 256 Slurm CPUs, 172 TB Lustre).
 
-Built so both IITGN researchers and AI coding agents (Claude Code, Codex, Antigravity, Cursor) can run reproducible batch workloads safely without risking Singularity's 1-week ban for login-node compute or interactive jobs.
+Built so IITGN researchers and AI coding agents (Claude Code, Codex, Antigravity, Cursor) can run reproducible Slurm batch workloads safely without risking Singularity's 1-week ban for login-node compute or interactive jobs.
 
 ## Getting started at IITGN
 
-### 1. Cluster account and off-campus VPN access
+### 1. Cluster account and off-campus VPN
 
-- Singularity account: request access through the CSE department form at https://cse.iitgn.ac.in/facilities/singularity/ and email `office.cse@iitgn.ac.in` with your supervisor in copy.
-- Off-campus access: Singularity is reachable only on the IITGN campus network or the IITGN campus VPN. To connect from outside IITGN, email ISTF at `helpdesk.istf@iitgn.ac.in` to request VPN access.
+- Request a Singularity account via https://cse.iitgn.ac.in/facilities/singularity/ and email `office.cse@iitgn.ac.in` with your faculty supervisor in copy.
+- Singularity is reachable only on the IITGN campus network or campus VPN. For off-campus access, email ISTF at `helpdesk.istf@iitgn.ac.in` to request VPN access.
 
 ### 2. Configure SSH keys
 
-Generate an ED25519 key if you do not have one (`ssh-keygen -t ed25519`), add [assets/ssh-config.txt](assets/ssh-config.txt) to `~/.ssh/config` with your username, install your key once, and lock down your remote home permissions:
+Generate an ED25519 key if needed (`ssh-keygen -t ed25519`), add [assets/ssh-config.txt](assets/ssh-config.txt) to `~/.ssh/config` with your username, install your key, and lock down your remote home directory:
 
 ```bash
 ssh-copy-id -i ~/.ssh/id_ed25519.pub singularity
 ssh singularity 'chmod 700 ~'
 ```
 
-Verify the ED25519 host key fingerprint on first connection:
-`SHA256:FgSL45urHOPep4A6zjyEZWFjc70G35PZ6ezNf+KzROw`
+Verify the ED25519 host key fingerprint on first connection: `SHA256:FgSL45urHOPep4A6zjyEZWFjc70G35PZ6ezNf+KzROw`.
 
-### 3. Install the CLI
+### 3. Install the CLI and Agent Skill
 
-Install globally with [`uv`](https://docs.astral.sh/uv/) (automatically provisions Python 3.14, zero third-party runtime dependencies):
+Install the CLI globally with [`uv`](https://docs.astral.sh/uv/) (auto-provisions Python 3.14):
 
 ```bash
 uv tool install git+https://github.com/devansh-lodha/singularity-hpc
 ```
 
-Or run ephemerally without installing:
-
-```bash
-uvx --from git+https://github.com/devansh-lodha/singularity-hpc singularity-hpc doctor
-```
-
-### 4. Install the Agent Skill
-
-This repository follows the open [Agent Skills](https://agentskills.io) root layout (`SKILL.md`, `references/`, `assets/`):
+Install the Agent Skill and copy the permission rules from [assets/claude-settings.json](assets/claude-settings.json):
 
 ```bash
 npx skills add devansh-lodha/singularity-hpc
 ```
 
-Copy the allow/ask permission rules from [assets/claude-settings.json](assets/claude-settings.json) (see [references/permissions.md](references/permissions.md)) so read-only commands run smoothly while mutating actions always ask for approval.
-
-### 5. Verify your setup
+### 4. Verify your setup
 
 ```bash
 singularity-hpc doctor
@@ -64,56 +53,22 @@ singularity-hpc info
 
 | Command | Mode | What it does |
 |---|---|---|
-| `doctor` | Read-only | Checks SSH config, VPN reachability, pinned host key, key auth, `chmod 700 ~`, `uv` status, live QoS, and Lustre quota |
-| `info` | Read-only | Live per-node L40S GPUs, CPUs, real free RAM, live QoS (`MinTRES`, `MaxTRESPU`, `DenyOnLimit`), and instant Lustre usage (`lfs quota`) |
-| `jobs [--finished] [--days N] [--all]` | Read-only | Active (`squeue`) and completed (`sacct`) jobs with `MaxRSS`, exit codes, log tails, stuck-pending warnings, and hang/OOM alerts |
-| `watch [--stop-on-warning] [--interval S]` | Read-only | Rate-limited background job monitor that exits on completion or the first new warning |
-| `show [path] [--lines N]` | Read-only | List a project directory or tail a non-binary text file inside the project workspace |
-| `push [source] [--mode auto\|git\|sync]` | Mutating | Stream an immutable `git archive` snapshot (or filtered `rsync`) into `projects/<project>/code/` |
+| `doctor` | Read-only | Verify SSH config, VPN reachability, pinned host key, key auth, `chmod 700 ~`, `uv`, live QoS, and Lustre quota |
+| `info` | Read-only | Live per-node L40S GPUs, CPUs, real free RAM, live QoS (`MinTRES`, `MaxTRESPU`, `DenyOnLimit`), and Lustre quota |
+| `jobs [--finished] [--days N] [--all]` | Read-only | Active (`squeue`) and completed (`sacct`) jobs with `MaxRSS`, exit codes, log tails, and stuck/hang/OOM alerts |
+| `watch [--stop-on-warning] [--interval S]` | Read-only | Rate-limited background monitor that exits on completion or the first new warning |
+| `show [path] [--lines N]` | Read-only | List a project directory or tail a text file inside the project workspace |
+| `push [source] [--mode auto\|git\|sync]` | Mutating | Stream an immutable `git archive` snapshot or filtered tar archive into `projects/<project>/code/` |
 | `submit [flags] -- <command>` | Mutating | Validate QoS/policy locally and submit a non-interactive `sbatch` job (`--dry-run`, `--array`, `--after`, `--offline`, `--wait`) |
 | `stop <job_id>...` | Mutating | Cancel your active Slurm job(s) after verifying ownership and project scope |
-| `pull <remote_path> [local_dest] [--replace]` | Transfer | Pull files/folders over a dedicated connection with local disk-space and SHA-256 verification |
-| `clean <path>` | Mutating | Delete strictly inside `temp/`, `logs/`, or one `code/<ref>` snapshot (never `outputs/` or workspace roots) |
-
-## Remote workspace layout
-
-To share heavy caches cleanly within Singularity's 500 GiB soft quota while isolating each project:
-
-```text
-/home/<user>/singularity-hpc/
-├── bin/                    # Shared checksum-verified uv binary
-├── cache/                  # Shared uv, Python, Hugging Face, Torch, pip, XDG caches
-└── projects/<project>/     # Isolated per-project workspace
-    ├── code/<ref>/         # Immutable pushed code snapshots + .venv (hard-linked)
-    ├── logs/               # Slurm stdout/stderr + <job_id>.meta.json
-    ├── temp/               # Job TMPDIR and scratch files
-    └── outputs/            # Results to pull locally before 21-day auto-deletion
-```
-
-## Safety guards built into code
-
-- Blocks interactive commands (`srun`, `salloc`, interactive shells) and never exposes `--nodelist` or `-N`.
-- Queries live Slurm QoS limits (`MinTRES`, `MaxTRESPU`, `MaxWall`, `DenyOnLimit`) via `sacctmgr` under a local `fcntl.flock` lock before every submission.
-- Caps OpenMP, BLAS, MKL, PyTorch, Polars, and Rayon thread pools to requested `--cpus`.
-- Sets `HF_HUB_OFFLINE=1`, `HF_DATASETS_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`, and `UV_OFFLINE=1` with `--offline` for air-gapped compute nodes.
-- Enforces minimum polling intervals on repeated identical read-only queries and writes a privacy-safe audit log to `~/.local/state/singularity-hpc/actions.jsonl` (no usernames or absolute remote paths).
-- Uses dedicated `ControlPath=none` SSH connections for `push` and `pull` so large transfers never block status checks.
-
-## Troubleshooting
-
-| Symptom | Cause | Fix |
-|---|---|---|
-| `Could not resolve hostname singularity.iitgn.ac.in` | Off campus without VPN | Connect to IITGN campus VPN (email `helpdesk.istf@iitgn.ac.in` for VPN access) |
-| `Permission denied (publickey)` | SSH key not installed or wrong identity offered | Run `ssh-copy-id -i ~/.ssh/id_ed25519.pub singularity` and verify `IdentitiesOnly yes` in `~/.ssh/config` |
-| `QoS 32c2g5dw requires at least 1 GPU per job` | QoS `MinTRES` sets `gres/gpu=1` | Pass `--gpus 1` (or `2`) on `singularity-hpc submit` |
-| `Connection timed out` inside a running job | Compute nodes have no outbound internet | Stage wheels/models locally with `singularity-hpc push --mode sync` and pass `--offline` |
-| `cannot start (DependencyNeverSatisfied)` | Parent `--after` job failed | Read parent log with `singularity-hpc show logs/...`, cancel with `singularity-hpc stop <id>`, and fix the parent job |
+| `pull <remote_path> [local_dest] [--replace]` | Transfer | Pull files/folders over a dedicated connection with disk-space and SHA-256 verification |
+| `clean <path>` | Mutating | Delete strictly inside `temp/`, `logs/`, or one `code/<ref>` snapshot (never `outputs/`) |
 
 ## Documentation
 
 - [SKILL.md](SKILL.md): Agent operational playbook.
-- [references/cluster.md](references/cluster.md): Verified hardware, Slurm QoS, networking, CUDA 12.8 / driver 570.86.10, storage, and security hygiene.
-- [references/workflows.md](references/workflows.md): Offline `uv` setup, PyTorch `cu128` builds, DDP, arrays, chaining, and artifact retrieval.
+- [references/cluster.md](references/cluster.md): Verified hardware, Slurm QoS, air-gapped compute networking, CUDA 12.8, storage layout, and security hygiene.
+- [references/workflows.md](references/workflows.md): Offline `uv`/Python staging, PyTorch `cu128`, DDP, job arrays, chaining, and verified pulls.
 - [references/permissions.md](references/permissions.md): Permission templates for Claude Code, Antigravity, Codex, and Cursor.
 - [CONTRIBUTING.md](CONTRIBUTING.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md), [SECURITY.md](SECURITY.md), [CHANGELOG.md](CHANGELOG.md).
 

@@ -13,7 +13,7 @@ metadata:
 
 Operate IIT Gandhinagar's Singularity Slurm cluster exclusively through the guarded `singularity-hpc` CLI. Never run raw `ssh`, `scp`, `rsync`, `srun`, or `salloc`, and never run Python, package installs, downloads, or compute on the login node.
 
-Read `references/cluster.md` before your first Singularity session for access (including ISTF VPN), hardware limits, air-gapped compute-node networking, Slurm QoS `MinTRES` / `DenyOnLimit`, CUDA compatibility, and storage rules. Read `references/workflows.md` for offline `uv` setup, PyTorch multi-GPU training, job arrays, and dependency chaining. Read `references/permissions.md` to configure allow/ask rules for your agent client.
+Read `references/cluster.md` before your first Singularity session for access (including ISTF VPN), hardware limits, air-gapped compute-node networking, Slurm QoS `MinTRES` / `DenyOnLimit`, CUDA compatibility, and storage rules. Read `references/workflows.md` for offline `uv` and Python staging, PyTorch multi-GPU training, job arrays, and dependency chaining. Read `references/permissions.md` to configure deny/ask/allow rules for your agent client.
 
 ## Hard rules
 
@@ -21,9 +21,9 @@ Read `references/cluster.md` before your first Singularity session for access (i
 - Never submit or invoke interactive jobs (`srun`, `salloc`, or interactive shells). Singularity enforces a 1-week account ban.
 - Never specify node names (`--nodelist`) or node counts (`-N`). Request only `--cpus`, `--gpus`, `--mem`, and `--time`.
 - Respect live QoS minimums and flags: standard QoS `32c2g5dw` requires at least 1 GPU per job (`MinTRES = gres/gpu=1`) and rejects over-limit submissions immediately (`DenyOnLimit`). Always pass `--gpus 1` (or `2`), and pass `--wait` when queueing behind your own active jobs.
-- Assume compute nodes have no outbound internet (`node1` and `node2` time out on external HTTPS). Stage code, wheels, and model weights from your local machine via `push` and pass `--offline` to `submit`.
-- Run read-only commands (`doctor`, `info`, `jobs`, `watch`, `show`, `submit --dry-run`) freely.
-- Before any mutating command (`push`, `submit`, `stop`, `clean`, or `pull --replace`), explain to the user what will change and why, and wait for approval.
+- Assume compute nodes have no outbound internet (`node1` and `node2` time out on external HTTPS). Stage code, standalone Python, wheels, and model weights from your local machine via `push` and pass `--offline` to `submit`.
+- Run read-only commands (`doctor`, `info`, `jobs`, `watch`, `show`) freely. Pass `--project` after the subcommand (for example `singularity-hpc info --project foo`) so permission rules match cleanly.
+- Before any mutating or local-write command (`push`, `submit`, `stop`, `pull`, `clean`), explain to the user what will change and why, and wait for approval.
 - Treat Singularity storage as scratch: `/home` has a 500 GiB soft quota (alerts at 75% and 85%, deletion within 24 h past 85%), auto-deletes files 21 days after last update, and has no backups. Always `pull` important results locally.
 
 ## Standard workflow
@@ -39,11 +39,11 @@ Read `references/cluster.md` before your first Singularity session for access (i
    ```bash
    singularity-hpc push
    ```
-   In a git repository, this streams an immutable `git archive` snapshot to `code/<short-sha>/`. Use `--mode sync` for non-git folders, local wheelhouses, or prefetched model weights.
+   At a git repository root, this streams an immutable `git archive` snapshot to `code/<short-sha>/`. Use `--mode sync` for subdirectories, single files, non-git folders, local wheelhouses, or prefetched model weights.
 
-3. Stage `uv` and offline assets (never run installs on the login node):
-   - Follow `references/workflows.md` to verify and copy the Linux x86_64 `uv` binary from your local machine into shared `bin/`, and sync offline wheels or model caches before running GPU jobs with `--offline`.
-   - Always prefer `uv` with pinned Python and `uv.lock` over `anaconda3-2024` or system Python 3.6.8.
+3. Stage `uv`, standalone Python, and offline assets (never run installs on the login node):
+   - If `doctor` reports `uv` missing, ask the user to run the one-time human setup in `references/workflows.md` (Section 1) to stage Linux x86_64 `uv` and a standalone Linux x86_64 CPython build into shared `bin/` and `cache/python/`.
+   - Always prefer `uv` with a managed Python and `uv.lock` over `anaconda3-2024` or system Python 3.6.8.
 
 4. Preview and submit batch jobs:
    ```bash
@@ -69,4 +69,4 @@ Read `references/cluster.md` before your first Singularity session for access (i
    singularity-hpc pull outputs/run-01 ./results/run-01
    singularity-hpc clean temp/scratch
    ```
-   `pull` checks local free disk space (leaving >= 10 GiB free) and verifies SHA-256 checksums for every file before touching local files.
+   `pull` checks local free disk space (leaving >= 10 GiB free) and verifies SHA-256 checksums for every file before touching local files. With `--replace`, displaced local files are backed up under `~/.local/state/singularity-hpc/replaced/`.

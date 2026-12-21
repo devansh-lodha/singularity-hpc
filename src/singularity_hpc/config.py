@@ -1,11 +1,12 @@
 # Copyright 2026 Devansh Lodha. MIT License.
-"""Configuration loading and validation for singularity-hpc.
+"""Configuration loading, trust-anchor separation, and strict validation.
 
 Precedence (highest to lowest):
-1. Explicit CLI flags (--project, --ssh-alias, --config).
-2. Project-local `.singularity.toml` found by walking up from the current directory.
+1. Explicit CLI flags (`--project`, `--ssh-alias`, `--config`).
+2. Project-local `.singularity.toml` (restricted to workspace & ceiling keys only; never
+   allowed to override SSH trust anchors like `host`, `port`, `host_key_sha256`, or `base_root`).
 3. User-global `~/.config/singularity-hpc/config.toml`.
-4. Built-in defaults tuned for IIT Gandhinagar's Singularity cluster.
+4. Built-in defaults for IIT Gandhinagar's Singularity cluster.
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ import shutil
 import subprocess
 import tomllib
 from dataclasses import dataclass, replace
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 DEFAULT_SSH_ALIAS = "singularity"
@@ -30,17 +31,29 @@ DEFAULT_POLL_SECONDS = 180
 MIN_POLL_SECONDS = 60
 DEFAULT_QUOTA_GIB = 500.0
 DEFAULT_MIN_LOCAL_FREE_GIB = 10.0
-DEFAULT_UV_VERSION = "0.14.0"
-DEFAULT_UV_URL = (
-    "https://github.com/astral-sh/uv/releases/download/"
-    f"{DEFAULT_UV_VERSION}/uv-x86_64-unknown-linux-gnu.tar.gz"
-)
-DEFAULT_UV_SHA256 = "5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9"
+DEFAULT_NODE_MAX_MEM_MIB = 515146
 
-PROJECT_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 CONFIG_FILENAME = ".singularity.toml"
 
-ALLOWED_KEYS = frozenset(
+IDENTIFIER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+HOSTNAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.-]{0,253}$")
+HOST_KEY_RE = re.compile(r"^SHA256:[A-Za-z0-9+/=]{43,44}$")
+SAFE_ROOT_RE = re.compile(r"^/[A-Za-z0-9._/{}-]+$")
+
+# Keys allowed in untrusted project-local `.singularity.toml` files.
+PROJECT_CONFIG_KEYS = frozenset(
+    {
+        "project",
+        "poll_seconds",
+        "max_gpus",
+        "max_cpus",
+        "max_jobs",
+        "max_hours",
+    }
+)
+
+# Trust anchors and cluster-wide defaults allowed only in user-global or explicit `--config` files.
+TRUST_CONFIG_KEYS = frozenset(
     {
         "ssh_alias",
         "host",
@@ -49,45 +62,17 @@ ALLOWED_KEYS = frozenset(
         "partition",
         "gpu_type",
         "base_root",
-        "project",
-        "poll_seconds",
         "quota_gib",
         "min_local_free_gib",
-        "max_gpus",
-        "max_cpus",
-        "max_jobs",
-        "max_hours",
-        "uv_version",
-        "uv_url",
-        "uv_sha256",
     }
 )
+
+ALL_CONFIG_KEYS = PROJECT_CONFIG_KEYS | TRUST_CONFIG_KEYS
 
 
 @dataclass(frozen=True)
 class ClusterConfig:
-    """Validated settings for interacting with Singularity.
-
-    Attributes:
-        ssh_alias: Host alias defined in `~/.ssh/config`.
-        host: Cluster hostname for `doctor` checks.
-        port: SSH port on Singularity.
-        host_key_sha256: Expected ED25519 SSH host key fingerprint.
-        partition: Default Slurm partition name.
-        gpu_type: Slurm GRES GPU type requested via `--gres=gpu:<type>:<n>`.
-        base_root: Template path for the shared workspace root; must contain `{user}`.
-        project: Active project workspace name under `<base_root>/projects/<project>`.
-        poll_seconds: Minimum interval between repeated read-only status checks.
-        quota_gib: Soft storage policy cap in GiB used for warnings.
-        min_local_free_gib: Minimum local disk space left free by `pull`.
-        max_gpus: Optional local ceiling on concurrent user GPUs (tighter than QoS).
-        max_cpus: Optional local ceiling on concurrent user CPUs (tighter than QoS).
-        max_jobs: Optional local ceiling on concurrent user jobs.
-        max_hours: Optional local ceiling on single-job walltime in hours.
-        uv_version: Pinned `uv` release version for bootstrap recipes.
-        uv_url: Official release tarball URL for `uv` on Linux x86_64.
-        uv_sha256: Expected SHA-256 checksum for `uv_url`.
-    """
+    """Validated settings for interacting with Singularity."""
 
     ssh_alias: str = DEFAULT_SSH_ALIAS
     host: str = DEFAULT_HOST
@@ -104,30 +89,39 @@ class ClusterConfig:
     max_cpus: int | None = None
     max_jobs: int | None = None
     max_hours: float | None = None
-    uv_version: str = DEFAULT_UV_VERSION
-    uv_url: str = DEFAULT_UV_URL
-    uv_sha256: str = DEFAULT_UV_SHA256
 
 
-def validate_project_name(name: str) -> str:
-    """Validate and return a safe remote project workspace name.
-
-    Args:
-        name: Candidate project name.
-
-    Returns:
-        The validated project name.
-
-    Raises:
-        ValueError: If the name is empty or contains unsafe path characters.
-    """
-    if not PROJECT_NAME_RE.fullmatch(name):
+def validate_identifier(label: str, value: str) -> str:
+    """Ensure `value` is a safe single-token identifier (no flags, spaces, or control chars)."""
+    if not IDENTIFIER_RE.fullmatch(value):
         msg = (
-            f"invalid project name {name!r}: must start with a letter or digit and contain "
+            f"invalid {label} {value!r}: must start with a letter or digit and contain "
             "only letters, digits, '.', '_', or '-' (max 64 chars)"
         )
         raise ValueError(msg)
-    return name
+    return value
+
+
+def validate_project_name(name: str) -> str:
+    """Validate and return a safe remote project workspace name."""
+    return validate_identifier("project name", name)
+
+
+def validate_base_root(value: str) -> str:
+    """Validate `base_root` has a single `{user}` placeholder, no traversal, and safe chars."""
+    if not SAFE_ROOT_RE.fullmatch(value) or value.count("{user}") != 1:
+        msg = "config 'base_root' must be an absolute safe POSIX path with one '{user}' placeholder"
+        raise ValueError(msg)
+    # Reject unknown format braces like `{other}` or `{{user}}`.
+    stripped = value.replace("{user}", "user")
+    if "{" in stripped or "}" in stripped:
+        msg = "config 'base_root' may only use the '{user}' placeholder"
+        raise ValueError(msg)
+    parts = PurePosixPath(stripped).parts
+    if ".." in parts:
+        msg = "config 'base_root' must not contain '..'"
+        raise ValueError(msg)
+    return value
 
 
 def sanitize_directory_name(raw: str) -> str:
@@ -174,13 +168,21 @@ def find_project_config(cwd: Path | None = None) -> Path | None:
     return None
 
 
-def _read_toml(path: Path) -> dict[str, Any]:
+def _read_toml(path: Path, *, allow_trust_keys: bool) -> dict[str, Any]:
     with path.open("rb") as handle:
         data = tomllib.load(handle)
-    unknown = sorted(set(data) - ALLOWED_KEYS)
+    unknown = sorted(set(data) - ALL_CONFIG_KEYS)
     if unknown:
         msg = f"{path}: unknown configuration keys: {', '.join(unknown)}"
         raise ValueError(msg)
+    if not allow_trust_keys:
+        forbidden = sorted(set(data) & TRUST_CONFIG_KEYS)
+        if forbidden:
+            msg = (
+                f"{path}: project-local {CONFIG_FILENAME} cannot override trust-anchor keys "
+                f"({', '.join(forbidden)}); set them in {global_config_path()} or via --config"
+            )
+            raise ValueError(msg)
     return data
 
 
@@ -205,8 +207,7 @@ def _check_nonempty_str(name: str, value: object) -> str:
     return value.strip()
 
 
-def _validate_merged(values: dict[str, Any]) -> ClusterConfig:
-    cfg = ClusterConfig()
+def _coerce_config_values(values: dict[str, Any]) -> ClusterConfig:
     updates: dict[str, Any] = {}
     str_keys = (
         "ssh_alias",
@@ -216,9 +217,6 @@ def _validate_merged(values: dict[str, Any]) -> ClusterConfig:
         "gpu_type",
         "base_root",
         "project",
-        "uv_version",
-        "uv_url",
-        "uv_sha256",
     )
     for key in str_keys:
         if key in values:
@@ -229,11 +227,24 @@ def _validate_merged(values: dict[str, Any]) -> ClusterConfig:
     for key in ("quota_gib", "min_local_free_gib", "max_hours"):
         if key in values:
             updates[key] = _check_positive_number(key, values[key])
+    return replace(ClusterConfig(), **updates)
 
-    merged = replace(cfg, **updates)
-    validate_project_name(merged.project)
-    if not merged.base_root.startswith("/") or "{user}" not in merged.base_root:
-        msg = "config 'base_root' must be an absolute path containing '{user}'"
+
+def _validate_merged(values: dict[str, Any]) -> ClusterConfig:
+    merged = _coerce_config_values(values)
+    validate_identifier("project name", merged.project)
+    validate_identifier("ssh_alias", merged.ssh_alias)
+    validate_identifier("partition", merged.partition)
+    validate_identifier("gpu_type", merged.gpu_type)
+    validate_base_root(merged.base_root)
+    if not HOSTNAME_RE.fullmatch(merged.host):
+        msg = f"invalid host {merged.host!r}"
+        raise ValueError(msg)
+    if not HOST_KEY_RE.fullmatch(merged.host_key_sha256):
+        msg = f"invalid host_key_sha256 {merged.host_key_sha256!r}: expected SHA256:<base64>"
+        raise ValueError(msg)
+    if merged.port > 65535:  # noqa: PLR2004
+        msg = f"invalid port {merged.port}: must be between 1 and 65535"
         raise ValueError(msg)
     if merged.poll_seconds < MIN_POLL_SECONDS:
         msg = (
@@ -250,35 +261,20 @@ def load_config(
     project: str | None = None,
     ssh_alias: str | None = None,
 ) -> ClusterConfig:
-    """Load, merge, and validate configuration from global, project, and CLI sources.
-
-    Args:
-        cwd: Working directory for project auto-detection and `.singularity.toml` lookup.
-        config_file: Optional explicit TOML config file path.
-        project: Optional CLI override for the active project name.
-        ssh_alias: Optional CLI override for the SSH config host alias.
-
-    Returns:
-        Validated `ClusterConfig`.
-
-    Raises:
-        FileNotFoundError: If an explicit `config_file` does not exist.
-        TypeError: If any config value has the wrong type.
-        ValueError: If unknown keys or invalid constraints appear.
-    """
+    """Load, merge, and validate configuration from global, project, and CLI sources."""
     merged: dict[str, Any] = {"project": detect_default_project(cwd)}
 
     global_cfg = global_config_path()
     if global_cfg.is_file():
-        merged.update(_read_toml(global_cfg))
+        merged.update(_read_toml(global_cfg, allow_trust_keys=True))
 
     if config_file is not None:
         if not config_file.is_file():
             msg = f"config file not found: {config_file}"
             raise FileNotFoundError(msg)
-        merged.update(_read_toml(config_file))
+        merged.update(_read_toml(config_file, allow_trust_keys=True))
     elif (project_cfg := find_project_config(cwd)) is not None:
-        merged.update(_read_toml(project_cfg))
+        merged.update(_read_toml(project_cfg, allow_trust_keys=False))
 
     if project is not None:
         merged["project"] = project

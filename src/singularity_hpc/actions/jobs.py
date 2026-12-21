@@ -11,6 +11,7 @@ from singularity_hpc.queries import (
     fetch_finished_jobs,
     fetch_log_probes,
     is_project_job,
+    select_project_active,
 )
 from singularity_hpc.report import build_report
 
@@ -24,12 +25,12 @@ logger = logging.getLogger(__name__)
 
 def run_jobs(session: Session, args: argparse.Namespace) -> None:
     """Display active jobs (and recent finished jobs with `--finished`) plus anomaly warnings."""
+    if args.days < 1:
+        msg = f"--days must be at least 1, got {args.days}"
+        raise ValueError(msg)
+
     all_active = fetch_active_jobs(session)
-    active = (
-        all_active
-        if args.all
-        else [j for j in all_active if is_project_job(j.work_dir, j.stdout_path, session.layout)]
-    )
+    active = select_project_active(all_active, session.layout, include_all=args.all)
 
     finished = []
     if args.finished:

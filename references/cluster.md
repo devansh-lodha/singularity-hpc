@@ -37,7 +37,7 @@ Verified facts for IIT Gandhinagar's Singularity Slurm cluster (live-checked 202
 
 - OS: Rocky Linux 8.8 (`glibc 2.28`, kernel `4.18.0-477.27.1.el8_8.x86_64`).
 - NVIDIA driver: `570.86.10`, supporting CUDA up to `12.8` (live-verified via `nvidia-smi` on `node1`). Use PyTorch CUDA `12.6` or `12.8` wheels (`cu126` or `cu128`), not CUDA `13.x` builds.
-- Slurm: `24.05.5`. The `serializer/json` plugin is not installed (`--json` flags fail); `singularity-hpc` uses structured parsable text flags (`scontrol show node -o`, `squeue -h -o`, `sacct -n -P`, `sacctmgr -n -P`).
+- Slurm: `24.05.5`. The `serializer/json` plugin is not installed (`--json` flags fail); `singularity-hpc` uses structured parsable text flags (`scontrol show node -o`, `squeue -h -O`, `sacct -n -P`, `sacctmgr -n -P`).
 - Login node tools: `git 2.39.3`, `curl`, `tar`, `rsync 3.1.3`, `lfs`, Slurm commands, and legacy system `python3` (`3.6.8`).
 - Missing globally: `uv`, `tmux`, `docker`, `apptainer`.
 - System `module` packages (`/apps/utils/modulefiles`): `cuda-12.1`, `cuda-12.8`, `gcc-13.1.0`, `openmpi-5.0.0`, `mpich-4.2.1`, `nvhpc-25.1`, `scalapck-2.2.2`, `spack`, and `anaconda3-2024`.
@@ -48,9 +48,9 @@ Verified facts for IIT Gandhinagar's Singularity Slurm cluster (live-checked 202
 - Partition: `gpu` (the only partition, default, `OverSubscribe=NO`, `PreemptMode=OFF`).
 - Standard QoS `32c2g5dw` (live-checked via `sacctmgr`):
   - `MaxTRES` and `MaxTRESPU`: `cpu=32, gres/gpu=2` (32 Slurm CPUs = 16 physical cores, 2 L40S GPUs).
-  - `MinTRES`: `gres/gpu=1` — every job under `32c2g5dw` must request at least 1 GPU; `--gpus 0` jobs are rejected with `sbatch: error: QOSMinGRES`. `singularity-hpc submit` checks `MinTRES` locally before invoking `sbatch`.
+  - `MinTRES`: `gres/gpu=1` (every job under `32c2g5dw` must request at least 1 GPU; `--gpus 0` jobs are rejected with `sbatch: error: QOSMinGRES`). `singularity-hpc submit` checks `MinTRES` locally before invoking `sbatch`.
   - `MaxWall`: `5-00:00:00` (5 days).
-  - `Flags`: `DenyOnLimit` — Slurm rejects submissions immediately if active + queued resources would exceed your QoS cap rather than holding them in the queue. Use `singularity-hpc submit --wait` to queue locally until room opens.
+  - `Flags`: `DenyOnLimit` (Slurm rejects submissions immediately if active + queued resources would exceed your QoS cap rather than holding them in the queue). Use `singularity-hpc submit --wait` to queue locally until room opens.
 - GPU request syntax: `--gres=gpu:L40S:<n>` (emitted automatically by `singularity-hpc submit --gpus <n>`).
 - Never specify node names (`--nodelist`) or node counts (`-N`). Site policy forbids it, and `singularity-hpc` does not expose those flags.
 - Memory tracking note: `scontrol show node` reports `AllocMem=0` even on busy nodes, so Slurm may not enforce `--mem` strictly. Always pass an accurate `--mem` request anyway, check `FreeMem` in `singularity-hpc info`, inspect `MaxRSS` via `singularity-hpc jobs --finished`, and never oversubscribe a node's 503 GiB RAM.

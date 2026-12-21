@@ -21,7 +21,7 @@ dependencies = []
 
 [project.urls]
 Homepage = "https://github.com/devansh-lodha/singularity-hpc"
-Repository = "https://github.com/devanshlodha/singularity-hpc"
+Repository = "https://github.com/devansh-lodha/singularity-hpc"
 Issues = "https://github.com/devansh-lodha/singularity-hpc/issues"
 
 [project.scripts]
@@ -69,6 +69,7 @@ convention = "google"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["tests"]
 addopts = "--import-mode=importlib"
 
 [tool.ty.rules]

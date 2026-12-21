@@ -1,8 +1,9 @@
 # Optional per-project configuration: place at your repository root as `.singularity.toml`.
 # Never commit usernames, passwords, or private IPs here.
+# Cluster connection keys (`ssh_alias`, `host`, `port`, `host_key_sha256`, `base_root`)
+# belong in `~/.config/singularity-hpc/config.toml` or explicit `--config` / `--ssh-alias`.
 
 project = "my-research-project"
-ssh_alias = "singularity"
 
 # Optional local ceilings stricter than your Slurm QoS:
 # max_gpus = 1

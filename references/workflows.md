@@ -4,24 +4,28 @@ Practical, policy-safe patterns using `singularity-hpc`. Every pattern respects 
 
 1. No compute, installs, or heavy downloads on the login node (1-week ban).
 2. Standard QoS `32c2g5dw` requires at least 1 GPU per Slurm job (`MinTRES = gres/gpu=1`) and sets `DenyOnLimit`.
-3. Compute nodes (`node1`, `node2`) have no outbound internet, so stage binaries, offline wheels, and model weights from your local machine and pass `--offline` on batch jobs.
+3. Compute nodes (`node1`, `node2`) have no outbound internet, so stage binaries, standalone Python, offline wheels, and model weights from your local machine and pass `--offline` on batch jobs.
 
-## 1. Install `uv` once (verified locally, zero login-node compute)
+## 1. One-time human setup: stage `uv` and Linux x86_64 Python
 
-Download and SHA-256-verify the official Linux x86_64 `uv 0.14.0` release on your local machine, then copy `uv` and `uvx` into Singularity's shared `bin/` folder:
+Run these steps once manually on your local machine (AI agents should never run raw `ssh`/`scp`; ask the user to run this if `singularity-hpc doctor` reports `uv` missing).
+
+Download and SHA-256-verify the official Linux x86_64 `uv 0.14.0` release locally, then copy `uv` and `uvx` into Singularity's shared `bin/` folder (on Linux, use `sha256sum --check -` instead of `shasum -a 256 --check -`):
 
 ```bash
 TMP="$(mktemp -d)"
 curl -fsSL "https://github.com/astral-sh/uv/releases/download/0.14.0/uv-x86_64-unknown-linux-gnu.tar.gz" -o "$TMP/uv.tar.gz"
 echo "5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9  $TMP/uv.tar.gz" | shasum -a 256 --check -
 tar -xzf "$TMP/uv.tar.gz" -C "$TMP" --strip-components=1
-ssh singularity 'mkdir -p ~/singularity-hpc/bin && chmod 700 ~/singularity-hpc/bin'
+ssh singularity 'mkdir -p ~/singularity-hpc/bin ~/singularity-hpc/cache/python && chmod 700 ~/singularity-hpc/bin ~/singularity-hpc/cache/python'
 scp "$TMP/uv" "$TMP/uvx" singularity:~/singularity-hpc/bin/
 rm -rf "$TMP"
 singularity-hpc doctor
 ```
 
-Because `submit` prepends `$SINGULARITY_HPC_BASE/bin` to `PATH` and directs `UV_CACHE_DIR` and `UV_PYTHON_INSTALL_DIR` into shared `$SINGULARITY_HPC_BASE/cache/`, every project shares the binary and hard-linked cache.
+Because Singularity's system Python is `3.6.8` and compute nodes are air-gapped, also stage a standalone Linux `x86_64` CPython build once into `~/singularity-hpc/cache/python` (for example by installing a `cpython-3.12-linux-x86_64-gnu` build locally via `uv python install --install-dir "$TMP/py" cpython-3.12-linux-x86_64-gnu` and uploading that directory via `scp -r` into `~/singularity-hpc/cache/python/`).
+
+Because `submit` prepends `$SINGULARITY_HPC_BASE/bin` to `PATH` and sets `UV_CACHE_DIR`, `UV_PYTHON_INSTALL_DIR=$SINGULARITY_HPC_BASE/cache/python`, and `UV_PYTHON_PREFERENCE=managed`, every project shares the binary, standalone Python, and hard-linked cache offline.
 
 ## 2. Prepare an offline Python environment (PyTorch CUDA 12.8)
 
@@ -37,7 +41,7 @@ url = "https://download.pytorch.org/whl/cu128"
 explicit = true
 ```
 
-Because compute nodes are air-gapped, export your locked Linux wheels on your local machine (or use a wheelhouse directory), sync them into your project workspace, and build `.venv` offline inside a short 1-GPU Slurm job:
+Export your locked Linux wheels on your local machine into a wheelhouse directory, sync them into your project workspace, and build `.venv` offline inside a short 1-GPU Slurm job:
 
 ```bash
 # Push your committed code snapshot
@@ -58,7 +62,7 @@ singularity-hpc submit \
 
 ## 3. Chain a GPU pilot job behind environment setup
 
-Use `--after <job_id>` so the training job starts automatically once setup succeeds (if setup fails, `watch --stop-on-warning` immediately flags `DependencyNeverSatisfied`):
+Use `--after <job_id>` so the training job starts automatically once setup succeeds (`submit` automatically adds `#SBATCH --kill-on-invalid-dep=yes` so Slurm cancels the dependent job if the parent fails):
 
 ```bash
 singularity-hpc submit \

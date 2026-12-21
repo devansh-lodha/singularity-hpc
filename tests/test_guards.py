@@ -1,9 +1,10 @@
 # Copyright 2026 Devansh Lodha. MIT License.
-"""Tests for local safety guards: interactive bans, clean scopes, disk space, polling."""
+"""Unit tests for `singularity_hpc.guards`."""
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+import shutil
+from collections import namedtuple
 from typing import TYPE_CHECKING
 
 import pytest
@@ -12,90 +13,77 @@ from singularity_hpc.guards import (
     check_clean_target,
     check_command_safe,
     check_local_disk_space,
-    check_poll_limit,
-    record_action,
-    submission_lock,
 )
 from singularity_hpc.paths import RemoteLayout
 
 if TYPE_CHECKING:
     from pathlib import Path
 
+_DiskUsage = namedtuple("_DiskUsage", ["total", "used", "free"])  # noqa: PYI024
+
 
 @pytest.mark.parametrize(
     "cmd",
     [
         [],
-        ["srun", "python", "train.py"],
-        ["/usr/bin/salloc", "--gres=gpu:1"],
+        ["srun", "python", "a.py"],
+        ["/usr/bin/salloc", "--gpus=1"],
+        ["bash", "-c", "(srun python train.py)"],
+        ["bash", "-c", "echo hi; /bin/srun hostname"],
+        ["bash"],
         ["bash", "-i"],
-        ["bash", "-c", "echo hi && srun hostname"],
-        ["torchrun", "srun"],
+        ["bash", "-ic", "python train.py"],
+        ["bash", "-li", "run.sh"],
+        ["env", "FOO=1", "bash", "-i"],
+        ["env", "-u", "HOME", "zsh", "--interactive"],
     ],
 )
-def test_check_command_safe_blocks_interactive_commands(cmd: list[str]) -> None:
-    """Interactive jobs and shells are rejected before SSH is ever called."""
-    with pytest.raises(ValueError, match=r"forbid|requires|interactive"):
+def test_check_command_safe_blocks_interactive_and_slurm_shells(cmd: list[str]) -> None:
+    """Blocks `srun`, `salloc`, bare shells, and interactive flags even behind `env` or `-ic`."""
+    with pytest.raises(ValueError, match=r"forbid|requires"):
         check_command_safe(cmd)
 
 
-def test_check_command_safe_allows_normal_batch_commands() -> None:
-    """Standard batch commands pass without false positives."""
-    check_command_safe([".venv/bin/python", "train.py", "--epochs", "5"])
-    check_command_safe(["bash", "-c", "uv sync --locked && .venv/bin/pytest"])
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        ["python", "train.py", "-i", "input.txt"],
+        ["bash", "run.sh", "-i", "data.csv", "-l"],
+        ["bash", "-euo", "pipefail", "run.sh", "-i"],
+        ["bash", "-c", "python train.py -i input.txt"],
+        ["env", "CUDA_VISIBLE_DEVICES=0", "bash", "-c", "python train.py -l"],
+        ["torchrun", "--standalone", "--nproc_per_node=2", "train.py"],
+    ],
+)
+def test_check_command_safe_allows_non_interactive_script_flags(cmd: list[str]) -> None:
+    """Allows `-i`/`-l` flags that belong to the script or command after `-c`/script path."""
+    check_command_safe(cmd)
 
 
-def test_check_clean_target_scopes() -> None:
-    """Only paths strictly inside temp/, logs/, or one code/<ref> snapshot are deletable."""
-    layout = RemoteLayout(base="/home/alice/singularity-hpc", project="p1")
+def test_check_clean_target_enforces_scope_and_idle_flag() -> None:
+    """Allows `temp/*`, `logs/*`, and `code/<ref>`, while protecting `outputs/` and roots."""
+    layout = RemoteLayout(base="/home/alice/singularity-hpc", project="demo")
+    target, needs_idle = check_clean_target(layout, "temp/scratch")
+    assert target.endswith("/temp/scratch")
+    assert not needs_idle
 
-    p_temp, needs_idle = check_clean_target(layout, "temp/scratch")
-    assert p_temp.endswith("/projects/p1/temp/scratch")
-    assert needs_idle is False
+    target, needs_idle = check_clean_target(layout, "logs/old.out")
+    assert target.endswith("/logs/old.out")
+    assert needs_idle
 
-    p_log, needs_idle = check_clean_target(layout, "logs/run-1.out")
-    assert p_log.endswith("/projects/p1/logs/run-1.out")
-    assert needs_idle is True
+    target, needs_idle = check_clean_target(layout, "code/abc123")
+    assert target.endswith("/code/abc123")
+    assert needs_idle
 
-    p_code, needs_idle = check_clean_target(layout, "code/abc123")
-    assert p_code.endswith("/projects/p1/code/abc123")
-    assert needs_idle is True
-
-    for forbidden in ("temp", "logs", "code", "outputs", "outputs/ckpt.pt", "code/a/b", "../x"):
-        with pytest.raises(ValueError, match=r"clean|workspace"):
+    for forbidden in ("outputs/run1", "temp", "logs", "code", "code/abc123/sub", "../temp/x"):
+        with pytest.raises(ValueError, match=r"clean|escapes|root"):
             check_clean_target(layout, forbidden)
 
 
-def test_poll_limit_and_audit_log(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Identical successful looks are rate-limited; failed or different looks are allowed."""
-    monkeypatch.setenv("SINGULARITY_HPC_STATE_DIR", str(tmp_path))
-    now = datetime.now(UTC)
-
-    record_action("info", {"project": "p1"}, "failed:RuntimeError", 0.5)
-    check_poll_limit("info", {"project": "p1"}, poll_seconds=180, now=now)
-
-    record_action("info", {"project": "p1"}, "succeeded", 0.5)
-    with pytest.raises(RuntimeError, match="minimum interval 180s"):
-        check_poll_limit(
-            "info", {"project": "p1"}, poll_seconds=180, now=now + timedelta(seconds=5)
-        )
-
-    # Different project option or elapsed window succeeds.
-    check_poll_limit("info", {"project": "p2"}, poll_seconds=180, now=now + timedelta(seconds=5))
-    check_poll_limit("info", {"project": "p1"}, poll_seconds=180, now=now + timedelta(seconds=200))
-
-    # Mutating actions are never rate-limited by check_poll_limit.
-    record_action("submit", {"name": "a"}, "succeeded", 1.0)
-    check_poll_limit("submit", {"name": "a"}, poll_seconds=180, now=now + timedelta(seconds=1))
-
-
-def test_local_disk_space_and_submission_lock(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Disk guard rejects impossible transfers and file lock acquires/releases cleanly."""
-    monkeypatch.setenv("SINGULARITY_HPC_STATE_DIR", str(tmp_path))
-    with submission_lock():
-        assert (tmp_path / "submit.lock").exists()
-
+def test_check_local_disk_space(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Rejects pulls that would leave less than `min_free_gib` on local disk."""
+    gib = 1024**3
+    monkeypatch.setattr(shutil, "disk_usage", lambda _p: _DiskUsage(100 * gib, 85 * gib, 15 * gib))
+    check_local_disk_space(4 * gib, tmp_path / "dest", min_free_gib=10.0)
     with pytest.raises(ValueError, match="must remain free"):
-        check_local_disk_space(10**18, tmp_path / "out.bin", min_free_gib=10.0)
+        check_local_disk_space(6 * gib, tmp_path / "dest", min_free_gib=10.0)

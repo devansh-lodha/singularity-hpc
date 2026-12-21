@@ -23,13 +23,14 @@ from singularity_hpc.actions.stop import run_stop
 from singularity_hpc.actions.submit import run_submit, run_submit_dry_run
 from singularity_hpc.actions.watch import run_watch
 from singularity_hpc.config import load_config
-from singularity_hpc.guards import check_poll_limit, record_action
 from singularity_hpc.ssh import SSH_EXIT_ERROR, Session, open_session
+from singularity_hpc.state import check_poll_limit, record_action, sanitize_audit_options
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
 LOG_FORMAT = "%(asctime)s %(levelname)s: %(message)s"
+EXIT_SIGINT = 130
 
 SESSION_ACTIONS: dict[str, Callable[[Session, argparse.Namespace], None]] = {
     "info": run_info,
@@ -46,8 +47,35 @@ SESSION_ACTIONS: dict[str, Callable[[Session, argparse.Namespace], None]] = {
 logger = logging.getLogger("singularity_hpc")
 
 
-def _add_submit_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    p_submit = sub.add_parser("submit", help="Submit a guarded non-interactive Slurm batch job.")
+def _common_parent() -> argparse.ArgumentParser:
+    """Global options accepted both before and after the subcommand for clean permission rules."""
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument(
+        "--project",
+        default=argparse.SUPPRESS,
+        help="Remote project workspace name.",
+    )
+    common.add_argument(
+        "--ssh-alias",
+        default=argparse.SUPPRESS,
+        help="SSH config alias (default: singularity).",
+    )
+    common.add_argument(
+        "--config",
+        type=Path,
+        default=argparse.SUPPRESS,
+        help="Explicit TOML config path.",
+    )
+    return common
+
+
+def _add_submit_parser(
+    sub: argparse._SubParsersAction[argparse.ArgumentParser],
+    parent: argparse.ArgumentParser,
+) -> None:
+    p_submit = sub.add_parser(
+        "submit", parents=[parent], help="Submit a guarded non-interactive Slurm batch job."
+    )
     p_submit.add_argument(
         "--name", required=True, help="Job name (letters, digits, '.', '_', '-')."
     )
@@ -77,43 +105,51 @@ def _add_submit_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser])
     p_submit.add_argument(
         "--dry-run",
         action="store_true",
-        help="Validate and print the generated sbatch script locally without submitting.",
+        help="Validate and print the generated sbatch script to stdout without submitting.",
     )
     p_submit.add_argument(
         "cmd",
         nargs=argparse.REMAINDER,
-        help="Command to execute inside the batch job, preceded by '--'.",
+        help="Command to execute inside the batch job, strictly preceded by '--'.",
     )
 
 
 def build_parser() -> argparse.ArgumentParser:
     """Build the top-level CLI parser for all 10 basis actions."""
+    common = _common_parent()
     parser = argparse.ArgumentParser(
         prog="singularity-hpc",
+        parents=[common],
         description="Guarded CLI for IIT Gandhinagar's Singularity Slurm GPU cluster.",
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
-    parser.add_argument("--project", default=None, help="Remote project workspace name.")
-    parser.add_argument(
-        "--ssh-alias", default=None, help="SSH config alias (default: singularity)."
-    )
-    parser.add_argument("--config", type=Path, default=None, help="Explicit TOML config path.")
 
     sub = parser.add_subparsers(dest="action", required=True)
+    sub.add_parser(
+        "doctor",
+        parents=[common],
+        help="Verify VPN, SSH config, host key, home privacy, and live QoS.",
+    )
+    sub.add_parser(
+        "info",
+        parents=[common],
+        help="Show free L40S GPUs, CPUs, RAM, live QoS, and Lustre quota.",
+    )
 
-    sub.add_parser("doctor", help="Verify VPN, SSH config, host key, home privacy, and live QoS.")
-    sub.add_parser("info", help="Show free L40S GPUs, CPUs, RAM, live QoS, and Lustre quota.")
-
-    p_jobs = sub.add_parser("jobs", help="List active (and optionally finished) Slurm jobs.")
+    p_jobs = sub.add_parser(
+        "jobs", parents=[common], help="List active (and optionally finished) Slurm jobs."
+    )
     p_jobs.add_argument("--finished", action="store_true", help="Include recent sacct jobs.")
     p_jobs.add_argument("--days", type=int, default=7, help="Days of sacct history (default: 7).")
     p_jobs.add_argument("--all", action="store_true", help="Show jobs across all projects.")
 
-    p_watch = sub.add_parser("watch", help="Follow active jobs at a safe polling interval.")
+    p_watch = sub.add_parser(
+        "watch", parents=[common], help="Follow active jobs at a safe polling interval."
+    )
     p_watch.add_argument(
         "--stop-on-warning",
         action="store_true",
-        help="Exit non-zero at the first new warning after the initial poll.",
+        help="Exit non-zero on any warning (stuck pending, failure, hang, or 3 poll failures).",
     )
     p_watch.add_argument(
         "--interval",
@@ -123,17 +159,21 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_watch.add_argument("--all", action="store_true", help="Watch jobs across all projects.")
 
-    p_show = sub.add_parser("show", help="List a folder or tail a text file in the project.")
+    p_show = sub.add_parser(
+        "show", parents=[common], help="List a folder or tail a text file in the project."
+    )
     p_show.add_argument("path", nargs="?", default=None, help="Relative path inside the project.")
     p_show.add_argument("--lines", type=int, default=40, help="Lines to tail (default: 40).")
 
-    p_push = sub.add_parser("push", help="Copy committed code or filtered folder to Singularity.")
+    p_push = sub.add_parser(
+        "push", parents=[common], help="Copy committed code or filtered folder to Singularity."
+    )
     p_push.add_argument("source", nargs="?", default=".", help="Local directory or file.")
     p_push.add_argument(
         "--mode",
         choices=("auto", "git", "sync"),
         default="auto",
-        help="Transfer mode: git archive snapshot or filtered rsync (default: auto).",
+        help="Transfer mode: git archive snapshot or filtered tar sync (default: auto).",
     )
     p_push.add_argument("--ref", default="HEAD", help="Git ref for git mode (default: HEAD).")
     p_push.add_argument("--to", default=None, help="Destination subpath inside the project.")
@@ -148,51 +188,46 @@ def build_parser() -> argparse.ArgumentParser:
         help="Suppress the warning about uncommitted local files in git mode.",
     )
 
-    _add_submit_parser(sub)
+    _add_submit_parser(sub, common)
 
-    p_stop = sub.add_parser("stop", help="Cancel one or more of your active Slurm jobs.")
+    p_stop = sub.add_parser(
+        "stop", parents=[common], help="Cancel one or more of your active Slurm jobs."
+    )
     p_stop.add_argument("job_ids", nargs="+", help="Slurm job ID(s) to cancel.")
     p_stop.add_argument("--all", action="store_true", help="Allow cancelling jobs in any project.")
 
-    p_pull = sub.add_parser("pull", help="Pull files or folders locally with SHA-256 checks.")
+    p_pull = sub.add_parser(
+        "pull", parents=[common], help="Pull files or folders locally with SHA-256 checks."
+    )
     p_pull.add_argument("remote_path", help="Relative path inside the project workspace.")
     p_pull.add_argument("local_dest", nargs="?", default=None, help="Local destination path.")
     p_pull.add_argument(
         "--replace",
         action="store_true",
-        help="Overwrite differing local files after backing them up to .singularity-replaced/.",
+        help="Overwrite differing local files after backing them up to local state.",
     )
 
-    p_clean = sub.add_parser("clean", help="Delete inside temp/, logs/, or one code/<ref> folder.")
+    p_clean = sub.add_parser(
+        "clean", parents=[common], help="Delete inside temp/, logs/, or one code/<ref> folder."
+    )
     p_clean.add_argument("path", help="Relative path inside temp/, logs/, or code/<ref>.")
-
     return parser
-
-
-def _sanitized_options(args: argparse.Namespace) -> dict[str, object]:
-    out: dict[str, object] = {}
-    for key, value in sorted(vars(args).items()):
-        if key in {"action", "config"}:
-            continue
-        out[key] = str(value) if isinstance(value, Path) else value
-    return out
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Parse arguments, enforce guards, dispatch the action, and record the audit log."""
     logging.basicConfig(level=logging.INFO, format=LOG_FORMAT)
-    parser = build_parser()
-    args = parser.parse_args(argv)
+    args = build_parser().parse_args(argv)
 
-    config = load_config(
-        config_file=args.config,
-        project=args.project,
-        ssh_alias=args.ssh_alias,
-    )
-    options = _sanitized_options(args)
     try:
+        config = load_config(
+            config_file=getattr(args, "config", None),
+            project=getattr(args, "project", None),
+            ssh_alias=getattr(args, "ssh_alias", None),
+        )
+        options = sanitize_audit_options(vars(args), resolved_project=config.project)
         check_poll_limit(args.action, options, config.poll_seconds)
-    except RuntimeError as err:
+    except (ValueError, RuntimeError, FileNotFoundError, TypeError, OSError) as err:
         logger.error("%s", err)  # noqa: TRY400
         return 1
 
@@ -207,6 +242,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             session = open_session(config)
             SESSION_ACTIONS[args.action](session, args)
         outcome = "succeeded"
+    except KeyboardInterrupt:
+        outcome = "interrupted"
+        logger.info("interrupted")
+        return EXIT_SIGINT
+    except subprocess.TimeoutExpired as err:
+        outcome = "failed:TimeoutExpired"
+        logger.error("remote command timed out after %ss", err.timeout)  # noqa: TRY400
+        return 1
     except subprocess.CalledProcessError as err:
         outcome = f"failed:CalledProcessError({err.returncode})"
         if err.returncode == SSH_EXIT_ERROR:
@@ -221,7 +264,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 err.returncode,
             )
         return err.returncode
-    except (ValueError, RuntimeError, FileNotFoundError, TypeError) as err:
+    except (ValueError, RuntimeError, FileNotFoundError, TypeError, OSError) as err:
         outcome = f"failed:{type(err).__name__}"
         logger.error("%s", err)  # noqa: TRY400
         return 1

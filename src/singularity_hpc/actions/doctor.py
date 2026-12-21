@@ -8,9 +8,14 @@ import shlex
 import subprocess
 from typing import TYPE_CHECKING
 
-from singularity_hpc.queries import fetch_lustre_quota, fetch_qos
-from singularity_hpc.slurm import format_slurm_time
-from singularity_hpc.ssh import SSH_BASE_OPTIONS, open_session, require_binary
+from singularity_hpc.parsers import format_slurm_time
+from singularity_hpc.queries import fetch_cluster_snapshot
+from singularity_hpc.ssh import (
+    CONTROL_TIMEOUT_SECONDS,
+    capture_remote,
+    open_session,
+    require_binary,
+)
 
 if TYPE_CHECKING:
     import argparse
@@ -23,10 +28,11 @@ logger = logging.getLogger(__name__)
 def _check_ssh_config(config: ClusterConfig) -> bool:
     ssh_bin = require_binary("ssh")
     result = subprocess.run(  # noqa: S603
-        [ssh_bin, "-G", config.ssh_alias],
+        [ssh_bin, "-G", "--", config.ssh_alias],
         check=False,
         capture_output=True,
         text=True,
+        timeout=CONTROL_TIMEOUT_SECONDS,
     )
     if result.returncode != 0:
         logger.error("[FAIL] ssh -G %s failed: %s", config.ssh_alias, result.stderr.strip())
@@ -56,15 +62,16 @@ def _check_host_key(config: ClusterConfig) -> bool:
     keyscan = require_binary("ssh-keyscan")
     keygen = require_binary("ssh-keygen")
     scan = subprocess.run(  # noqa: S603
-        [keyscan, "-T", "10", "-p", str(config.port), "-t", "ed25519", config.host],
+        [keyscan, "-T", "10", "-p", str(config.port), "-t", "ed25519", "--", config.host],
         check=False,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
         text=True,
+        timeout=20,
     )
     if scan.returncode != 0 or not scan.stdout.strip():
         logger.error(
-            "[FAIL] cannot reach %s:%d (connect to IITGN campus network or VPN)",
+            "[FAIL] cannot reach %s:%d (connect to IITGN campus network or ISTF VPN)",
             config.host,
             config.port,
         )
@@ -75,35 +82,30 @@ def _check_host_key(config: ClusterConfig) -> bool:
         check=False,
         capture_output=True,
         text=True,
+        timeout=10,
     )
     if config.host_key_sha256 in fp.stdout:
         logger.info("[OK]   ED25519 host key matches %s", config.host_key_sha256)
         return True
-    logger.warning(
-        "[WARN] host key fingerprint differs from pinned value:\n  got: %s\n  expected: %s",
+    logger.error(
+        "[FAIL] host key fingerprint mismatch (possible MITM or key rotation):\n"
+        "  got:      %s\n  expected: %s",
         fp.stdout.strip(),
         config.host_key_sha256,
     )
-    return True
+    return False
 
 
 def run_doctor(config: ClusterConfig, _args: argparse.Namespace) -> None:
-    """Verify SSH setup, VPN reachability, home privacy, live QoS, quota, and `uv` presence.
-
-    Raises:
-        RuntimeError: If a critical prerequisite (SSH config, VPN reachability, or key auth) fails.
-    """
-    ok = True
-    ok &= _check_ssh_config(config)
-    ok &= _check_host_key(config)
-    if not ok:
-        msg = "doctor found blocking connectivity or SSH configuration issues above"
+    """Verify SSH setup, VPN reachability, pinned host key, home privacy, QoS, quota, and `uv`."""
+    if not (_check_ssh_config(config) and _check_host_key(config)):
+        msg = "doctor found blocking connectivity, host-key, or SSH configuration issues above"
         raise RuntimeError(msg)
 
     try:
         session = open_session(config)
     except subprocess.CalledProcessError as err:
-        logger.exception(
+        logger.error(  # noqa: TRY400
             "[FAIL] non-interactive key login failed for alias %r (exit %d); "
             "run 'ssh-copy-id -i ~/.ssh/id_ed25519.pub %s'",
             config.ssh_alias,
@@ -118,23 +120,15 @@ def run_doctor(config: ClusterConfig, _args: argparse.Namespace) -> None:
         session.layout.project_dir,
     )
 
-    ssh_bin = require_binary("ssh")
-    probe = subprocess.run(  # noqa: S603
+    uv_bin = shlex.quote(f"{session.layout.bin_dir}/uv")
+    probe = capture_remote(
+        session,
         [
-            ssh_bin,
-            *SSH_BASE_OPTIONS,
-            config.ssh_alias,
-            "bash -c "
-            + shlex.quote(
-                f'stat -c "%a" "$HOME"; '
-                f"[ -x {shlex.quote(session.layout.bin_dir + '/uv')} ] && echo UV_OK || echo UV_NO"
-            ),
+            'stat -c "%a" "$HOME"',
+            f"[ -x {uv_bin} ] && echo UV_OK || echo UV_NO",
         ],
-        check=True,
-        stdout=subprocess.PIPE,
-        text=True,
     )
-    probe_lines = probe.stdout.strip().splitlines()
+    probe_lines = probe.strip().splitlines()
     home_mode = probe_lines[0].strip() if probe_lines else ""
     uv_status = probe_lines[1].strip() if len(probe_lines) > 1 else "UV_NO"
 
@@ -154,7 +148,7 @@ def run_doctor(config: ClusterConfig, _args: argparse.Namespace) -> None:
             "(copy verified Linux uv binary from laptop)"
         )
 
-    qos = fetch_qos(session)
+    _nodes, qos, _active, quota = fetch_cluster_snapshot(session)
     wall = (
         format_slurm_time(qos.max_wall_seconds) if qos.max_wall_seconds is not None else "unlimited"
     )
@@ -171,7 +165,6 @@ def run_doctor(config: ClusterConfig, _args: argparse.Namespace) -> None:
         flags_note,
     )
 
-    quota = fetch_lustre_quota(session)
     if quota is not None:
         pct = (quota.used_gib / config.quota_gib) * 100.0
         logger.info(

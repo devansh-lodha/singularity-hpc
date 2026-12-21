@@ -32,11 +32,7 @@ def build_show_lines(target: str, count: int) -> list[str]:
 
 
 def run_show(session: Session, args: argparse.Namespace) -> None:
-    """List a directory or show the last `args.lines` lines of a text file in the project.
-
-    Raises:
-        ValueError: If `--lines < 1` or the path escapes the project workspace.
-    """
+    """List a directory or show the last `args.lines` lines of a text file in the project."""
     if args.lines < 1:
         msg = f"--lines must be at least 1, got {args.lines}"
         raise ValueError(msg)
