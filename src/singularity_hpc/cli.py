@@ -254,8 +254,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         outcome = f"failed:CalledProcessError({err.returncode})"
         if err.returncode == SSH_EXIT_ERROR:
             logger.error(  # noqa: TRY400
-                "SSH could not reach %r (exit 255); check IITGN campus network/VPN and run "
-                "'singularity-hpc doctor'",
+                "SSH could not reach %r (exit 255); check IIT Gandhinagar campus network/VPN "
+                "and run 'singularity-hpc doctor'",
                 config.ssh_alias,
             )
         else:

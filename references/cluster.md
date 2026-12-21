@@ -1,11 +1,11 @@
-# IITGN Singularity Cluster Reference
+# IIT Gandhinagar Singularity Cluster Reference
 
 Verified facts for IIT Gandhinagar's Singularity Slurm cluster (live-checked 2026-12-21).
 
-## Getting access (IITGN users)
+## Getting access
 
 - Singularity account: submit the CSE Singularity access form listed on https://cse.iitgn.ac.in/facilities/singularity/ and follow up with `office.cse@iitgn.ac.in` (keeping your faculty supervisor in copy, stating project duration and needed software).
-- Off-campus VPN access: Singularity is reachable only from the IITGN campus network or the IITGN campus VPN. To connect from outside IITGN, email ISTF at `helpdesk.istf@iitgn.ac.in` to request VPN access.
+- Off-campus VPN access: Singularity is reachable only from the IIT Gandhinagar campus network or campus VPN. To connect from off campus, email ISTF at `helpdesk.istf@iitgn.ac.in` to request VPN access.
 - SSH host and port: `singularity.iitgn.ac.in`, port `2022`.
 - ED25519 host key fingerprint: `SHA256:FgSL45urHOPep4A6zjyEZWFjc70G35PZ6ezNf+KzROw`.
 - First-time SSH key setup:

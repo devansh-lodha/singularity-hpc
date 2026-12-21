@@ -71,7 +71,7 @@ def _check_host_key(config: ClusterConfig) -> bool:
     )
     if scan.returncode != 0 or not scan.stdout.strip():
         logger.error(
-            "[FAIL] cannot reach %s:%d (connect to IITGN campus network or ISTF VPN)",
+            "[FAIL] cannot reach %s:%d (connect to IIT Gandhinagar campus network or ISTF VPN)",
             config.host,
             config.port,
         )

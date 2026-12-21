@@ -45,7 +45,10 @@ def test_wrap_login_script_passes_bash_syntax_check() -> None:
 
 def test_strip_banner_ignores_motd_and_profile_noise() -> None:
     """Everything before `BANNER_MARKER` is discarded cleanly."""
-    noisy = f"Welcome to IITGN Singularity!\nMOTD line 2\n{BANNER_MARKER}\npayload line 1\nline 2\n"
+    noisy = (
+        f"Welcome to IIT Gandhinagar Singularity!\nMOTD line 2\n"
+        f"{BANNER_MARKER}\npayload line 1\nline 2\n"
+    )
     assert strip_banner(noisy) == "payload line 1\nline 2\n"
     assert strip_banner("plain\n") == "plain\n"
 

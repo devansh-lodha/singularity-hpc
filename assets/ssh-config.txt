@@ -1,5 +1,5 @@
 # Add this block to ~/.ssh/config and replace <your-username> with your Singularity login.
-# Requires IITGN campus network or IITGN VPN.
+# Requires IIT Gandhinagar campus network or campus VPN.
 # Expected ED25519 host key: SHA256:FgSL45urHOPep4A6zjyEZWFjc70G35PZ6ezNf+KzROw
 
 Host singularity

@@ -2,11 +2,11 @@
 name: singularity-hpc
 description: Safely operate IIT Gandhinagar's Singularity Slurm GPU cluster through the guarded `singularity-hpc` CLI. Use whenever checking Singularity GPUs or quota, pushing code, staging offline assets or uv environments, submitting or chaining non-interactive Slurm batch jobs, monitoring active jobs, pulling verified outputs, or cleaning scratch space on Singularity.
 license: MIT
-compatibility: Requires OpenSSH client (`ssh`), IITGN campus network or ISTF VPN access, and `uv` (or Python 3.14+).
+compatibility: Requires OpenSSH client (`ssh`), IIT Gandhinagar campus network or ISTF VPN access, and `uv` (or Python 3.14+).
 metadata:
   author: devansh-lodha
   version: "0.1.0"
-  cluster: iitgn-singularity
+  cluster: iit-gandhinagar-singularity
 ---
 
 # Singularity HPC
@@ -28,7 +28,7 @@ Read `references/cluster.md` before your first Singularity session for access (i
 
 ## Standard workflow
 
-1. Verify access once per session (requires IITGN campus network or ISTF VPN):
+1. Verify access once per session (requires IIT Gandhinagar campus network or ISTF VPN):
    ```bash
    singularity-hpc doctor
    singularity-hpc info

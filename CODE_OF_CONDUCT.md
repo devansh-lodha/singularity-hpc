@@ -8,7 +8,7 @@ We pledge to make participation in `singularity-hpc` a respectful, welcoming, an
 
 - Communicate constructively and respectfully in issues, discussions, and pull requests.
 - Give and accept technical feedback gracefully.
-- Respect shared cluster resources and IITGN Singularity policies when testing or contributing.
+- Respect shared cluster resources and IIT Gandhinagar Singularity policies when testing or contributing.
 - Protect user privacy and never post personal credentials, usernames, or unpatched cluster security vulnerabilities publicly.
 
 ## Enforcement

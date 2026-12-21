@@ -8,14 +8,14 @@
 
 A guarded, zero-dependency Python 3.14 CLI and [`agentskills.io`](https://agentskills.io)-compliant Agent Skill for **IIT Gandhinagar's Singularity** Slurm GPU cluster (2 nodes, 8 NVIDIA L40S 48 GB GPUs, 256 Slurm CPUs, 172 TB Lustre).
 
-Built so IITGN researchers and AI coding agents (Claude Code, Codex, Antigravity, Cursor) can run reproducible Slurm batch workloads safely without risking Singularity's 1-week ban for login-node compute or interactive jobs.
+Built so IIT Gandhinagar researchers and AI coding agents can run reproducible Slurm batch workloads safely without risking Singularity's 1-week ban for login-node compute or interactive jobs.
 
-## Getting started at IITGN
+## Getting started with the Singularity cluster
 
 ### 1. Cluster account and off-campus VPN
 
 - Request a Singularity account via https://cse.iitgn.ac.in/facilities/singularity/ and email `office.cse@iitgn.ac.in` with your faculty supervisor in copy.
-- Singularity is reachable only on the IITGN campus network or campus VPN. For off-campus access, email ISTF at `helpdesk.istf@iitgn.ac.in` to request VPN access.
+- Singularity is reachable only on the IIT Gandhinagar campus network or campus VPN. For off-campus access, email ISTF at `helpdesk.istf@iitgn.ac.in` to request VPN access.
 
 ### 2. Configure SSH keys
 
@@ -36,7 +36,7 @@ Install the CLI globally with [`uv`](https://docs.astral.sh/uv/) (auto-provision
 uv tool install git+https://github.com/devansh-lodha/singularity-hpc
 ```
 
-Install the Agent Skill and copy the permission rules from [assets/claude-settings.json](assets/claude-settings.json):
+Install the Agent Skill and apply the permission rules in [references/permissions.md](references/permissions.md):
 
 ```bash
 npx skills add devansh-lodha/singularity-hpc
@@ -69,7 +69,7 @@ singularity-hpc info
 - [SKILL.md](SKILL.md): Agent operational playbook.
 - [references/cluster.md](references/cluster.md): Verified hardware, Slurm QoS, air-gapped compute networking, CUDA 12.8, storage layout, and security hygiene.
 - [references/workflows.md](references/workflows.md): Offline `uv`/Python staging, PyTorch `cu128`, DDP, job arrays, chaining, and verified pulls.
-- [references/permissions.md](references/permissions.md): Permission templates for Claude Code, Antigravity, Codex, and Cursor.
+- [references/permissions.md](references/permissions.md): Recommended allow/ask/deny permission rules for AI coding agents.
 - [CONTRIBUTING.md](CONTRIBUTING.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md), [SECURITY.md](SECURITY.md), [CHANGELOG.md](CHANGELOG.md).
 
 ## Development
