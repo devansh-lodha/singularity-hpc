@@ -150,21 +150,25 @@ def run_doctor(config: ClusterConfig, _args: argparse.Namespace) -> None:
         logger.info("[OK]   shared uv binary installed at %s/uv", session.layout.bin_dir)
     else:
         logger.info(
-            "[INFO] shared uv binary not yet installed; run the CPU bootstrap job in "
-            "references/workflows.md"
+            "[INFO] shared uv binary not yet installed; see references/workflows.md "
+            "(copy verified Linux uv binary from laptop)"
         )
 
     qos = fetch_qos(session)
     wall = (
         format_slurm_time(qos.max_wall_seconds) if qos.max_wall_seconds is not None else "unlimited"
     )
+    min_gpu_note = f", min {qos.min_gpus} GPU/job" if qos.min_gpus > 0 else ""
+    flags_note = " [DenyOnLimit]" if qos.deny_on_limit else ""
     logger.info(
-        "[OK]   Slurm QoS %s (account %s): max %s CPUs, %s GPUs, walltime %s",
+        "[OK]   Slurm QoS %s (account %s): max %s CPUs, %s GPUs%s, walltime %s%s",
         qos.name,
         qos.account,
         qos.max_cpus if qos.max_cpus is not None else "unlimited",
         qos.max_gpus if qos.max_gpus is not None else "unlimited",
+        min_gpu_note,
         wall,
+        flags_note,
     )
 
     quota = fetch_lustre_quota(session)

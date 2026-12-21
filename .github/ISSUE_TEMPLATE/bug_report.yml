@@ -1,0 +1,26 @@
+name: Bug report
+description: Report a bug in the singularity-hpc CLI, guards, or Agent Skill
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Describe the unexpected behavior and include the exact `singularity-hpc` command you ran (redact your username if needed).
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Command output
+      render: shell
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: Environment
+      placeholder: "e.g. macOS 15, uv 0.14.0, Python 3.14, Claude Code"
+    validations:
+      required: true

@@ -25,6 +25,7 @@ from singularity_hpc.actions.watch import run_watch
 from singularity_hpc.cli import main
 from singularity_hpc.config import ClusterConfig
 from singularity_hpc.paths import RemoteLayout
+from singularity_hpc.report import format_active_job
 from singularity_hpc.slurm import ActiveJob, FinishedJob, LustreQuota, NodeStatus, QosLimits
 from singularity_hpc.ssh import Session, wrap_login_script
 
@@ -323,3 +324,29 @@ def test_pull_verifies_sha256_and_protects_existing_files(
     backups = list((tmp_path / ".singularity-replaced").rglob("result.txt"))
     assert len(backups) == 1
     assert backups[0].read_bytes() == b"older local version\n"
+
+
+def test_stuck_pending_reason_emits_warning_without_double_parens() -> None:
+    """`(DependencyNeverSatisfied)` emits a clean WARNING so `watch` wakes up."""
+    job = ActiveJob(
+        "7944",
+        "chain-check",
+        "PENDING",
+        "gpu",
+        2,
+        "4G",
+        "gpu:L40S:1",
+        "0:00",
+        "5:00",
+        "(DependencyNeverSatisfied)",
+        "",
+        "",
+        "",
+        "/home/alice/singularity-hpc/projects/p1",
+        "",
+    )
+    lines = format_active_job(job)
+    warnings = [line for line in lines if line.level == logging.WARNING]
+    assert len(warnings) == 1
+    assert "cannot start (DependencyNeverSatisfied)" in warnings[0].text
+    assert "((" not in warnings[0].text

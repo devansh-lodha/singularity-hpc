@@ -77,6 +77,11 @@ class QosLimits:
     max_wall_seconds: int | None
     max_jobs: int | None
     max_submit: int | None
+    min_cpus: int = 0
+    min_gpus: int = 0
+    max_cpus_per_job: int | None = None
+    max_gpus_per_job: int | None = None
+    deny_on_limit: bool = False
 
 
 @dataclass(frozen=True)
@@ -327,6 +332,42 @@ def _is_float(text: str) -> bool:
     return True
 
 
+def _parse_qos_row(parts: list[str], account: str) -> QosLimits:
+    """Parse either 8-column or legacy 5-column `sacctmgr -n -P show qos` row."""
+    qos_name = parts[0]
+    if len(parts) >= 8:  # noqa: PLR2004
+        max_job_tres = parse_tres_map(parts[1])
+        max_user_tres = parse_tres_map(parts[2])
+        min_tres = parse_tres_map(parts[3])
+        wall_raw, jobs_raw, submit_raw, flags_raw = parts[4], parts[5], parts[6], parts[7]
+    else:
+        max_job_tres = {}
+        max_user_tres = parse_tres_map(parts[1])
+        min_tres = {}
+        wall_raw, jobs_raw, submit_raw, flags_raw = parts[2], parts[3], parts[4], ""
+
+    return QosLimits(
+        name=qos_name,
+        account=account,
+        max_cpus=_opt_int(max_user_tres.get("cpu")),
+        max_gpus=_opt_int(max_user_tres.get("gres/gpu")),
+        max_wall_seconds=parse_slurm_time(wall_raw) if wall_raw else None,
+        max_jobs=_opt_int(jobs_raw),
+        max_submit=_opt_int(submit_raw),
+        min_cpus=_opt_int(min_tres.get("cpu")) or 0,
+        min_gpus=_opt_int(min_tres.get("gres/gpu")) or 0,
+        max_cpus_per_job=_opt_int(max_job_tres.get("cpu")),
+        max_gpus_per_job=_opt_int(max_job_tres.get("gres/gpu")),
+        deny_on_limit="DenyOnLimit" in flags_raw.split(","),
+    )
+
+
+def _opt_int(raw: str | None) -> int | None:
+    if raw is not None and raw.isdigit():
+        return int(raw)
+    return None
+
+
 def parse_qos(assoc_text: str, qos_text: str) -> QosLimits:
     """Parse user association and QoS table from `sacctmgr -n -P` outputs."""
     account = "unknown"
@@ -338,37 +379,19 @@ def parse_qos(assoc_text: str, qos_text: str) -> QosLimits:
             qos_name = parts[4] or parts[3].split(",")[0] or qos_name
             break
 
-    max_cpus: int | None = None
-    max_gpus: int | None = None
-    max_wall: int | None = None
-    max_jobs: int | None = None
-    max_submit: int | None = None
-
     for raw in qos_text.splitlines():
         parts = raw.strip().split("|")
-        if len(parts) < 5 or parts[0] != qos_name:  # noqa: PLR2004
-            continue
-        tres = parse_tres_map(parts[1])
-        if "cpu" in tres and tres["cpu"].isdigit():
-            max_cpus = int(tres["cpu"])
-        if "gres/gpu" in tres and tres["gres/gpu"].isdigit():
-            max_gpus = int(tres["gres/gpu"])
-        if parts[2]:
-            max_wall = parse_slurm_time(parts[2])
-        if parts[3].isdigit():
-            max_jobs = int(parts[3])
-        if parts[4].isdigit():
-            max_submit = int(parts[4])
-        break
+        if len(parts) >= 5 and parts[0] == qos_name:  # noqa: PLR2004
+            return _parse_qos_row(parts, account)
 
     return QosLimits(
         name=qos_name,
         account=account,
-        max_cpus=max_cpus,
-        max_gpus=max_gpus,
-        max_wall_seconds=max_wall,
-        max_jobs=max_jobs,
-        max_submit=max_submit,
+        max_cpus=None,
+        max_gpus=None,
+        max_wall_seconds=None,
+        max_jobs=None,
+        max_submit=None,
     )
 
 
@@ -534,6 +557,25 @@ def _validate_static_spec(spec: JobSpec) -> tuple[list[str], int | None, int]:
     return problems, wall_seconds, concurrency
 
 
+def _validate_qos_per_job(spec: JobSpec, qos: QosLimits) -> list[str]:
+    problems: list[str] = []
+    if qos.min_gpus > 0 and spec.gpus < qos.min_gpus:
+        problems.append(
+            f"QoS {qos.name} requires at least {qos.min_gpus} GPU per job "
+            f"(MinTRES gres/gpu={qos.min_gpus}); pass --gpus {qos.min_gpus} or higher"
+        )
+    if qos.min_cpus > 0 and spec.cpus < qos.min_cpus:
+        problems.append(
+            f"QoS {qos.name} requires at least {qos.min_cpus} CPUs per job "
+            f"(MinTRES cpu={qos.min_cpus})"
+        )
+    if qos.max_cpus_per_job is not None and spec.cpus > qos.max_cpus_per_job:
+        problems.append(f"--cpus {spec.cpus} exceeds per-job limit {qos.max_cpus_per_job}")
+    if qos.max_gpus_per_job is not None and spec.gpus > qos.max_gpus_per_job:
+        problems.append(f"--gpus {spec.gpus} exceeds per-job limit {qos.max_gpus_per_job}")
+    return problems
+
+
 def validate_job_spec(
     spec: JobSpec,
     qos: QosLimits,
@@ -544,9 +586,10 @@ def validate_job_spec(
 
     Checks static constraints (job name, positive CPUs, non-negative GPUs, valid memory and
     walltime, safe non-interactive command, valid `--after` IDs and `--env` keys) and live
-    resource limits (per-user QoS plus any tighter local ceilings in `ClusterConfig`).
+    resource limits (per-user QoS `MinTRES` / `MaxTRESPU` plus tighter local ceilings).
     """
     problems, wall_seconds, concurrency = _validate_static_spec(spec)
+    problems.extend(_validate_qos_per_job(spec, qos))
 
     cpu_cap = _tightest(qos.max_cpus, config.max_cpus)
     gpu_cap = _tightest(qos.max_gpus, config.max_gpus)
@@ -636,6 +679,7 @@ def render_batch_script(spec: JobSpec, layout: RemoteLayout, config: ClusterConf
         env_map["HF_HUB_OFFLINE"] = "1"
         env_map["HF_DATASETS_OFFLINE"] = "1"
         env_map["TRANSFORMERS_OFFLINE"] = "1"
+        env_map["UV_OFFLINE"] = "1"
     for key, value in spec.env:
         env_map[key] = value
 

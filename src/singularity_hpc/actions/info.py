@@ -66,8 +66,10 @@ def run_info(session: Session, _args: argparse.Namespace) -> None:
     )
     used_cpus = sum(j.cpus for j in active)
     used_gpus = sum(j.gpus for j in active)
+    min_gpu_note = f", min {qos.min_gpus} GPU/job" if qos.min_gpus > 0 else ""
+    flags_note = " [DenyOnLimit]" if qos.deny_on_limit else ""
     logger.info(
-        "Your QoS (%s, account %s): using %d/%s CPUs, %d/%s GPUs, %d active jobs (max wall %s)",
+        "Your QoS (%s, account %s): using %d/%s CPUs, %d/%s GPUs, %d active jobs (max wall %s%s)%s",
         qos.name,
         qos.account,
         used_cpus,
@@ -76,6 +78,8 @@ def run_info(session: Session, _args: argparse.Namespace) -> None:
         qos.max_gpus if qos.max_gpus is not None else "unlimited",
         len(active),
         wall,
+        min_gpu_note,
+        flags_note,
     )
 
     if quota is None:

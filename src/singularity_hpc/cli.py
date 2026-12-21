@@ -62,7 +62,7 @@ def _add_submit_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser])
     p_submit.add_argument(
         "--offline",
         action="store_true",
-        help="Set HF_HUB_OFFLINE=1, HF_DATASETS_OFFLINE=1, TRANSFORMERS_OFFLINE=1.",
+        help="Set HF_HUB_OFFLINE=1, HF_DATASETS_OFFLINE=1, TRANSFORMERS_OFFLINE=1, UV_OFFLINE=1.",
     )
     p_submit.add_argument(
         "--keep-env",
@@ -190,7 +190,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         ssh_alias=args.ssh_alias,
     )
     options = _sanitized_options(args)
-    check_poll_limit(args.action, options, config.poll_seconds)
+    try:
+        check_poll_limit(args.action, options, config.poll_seconds)
+    except RuntimeError as err:
+        logger.error("%s", err)  # noqa: TRY400
+        return 1
 
     started = time.monotonic()
     outcome = "failed"

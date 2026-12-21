@@ -29,6 +29,21 @@ BAD_TERMINAL_STATES = frozenset(
 )
 
 
+STUCK_PENDING_REASONS = frozenset(
+    {
+        "BadConstraints",
+        "DependencyNeverSatisfied",
+        "InvalidAccount",
+        "InvalidQOS",
+        "JobHeldAdmin",
+        "JobHeldUser",
+        "LaunchFailed",
+        "PartitionDown",
+        "QOSMinGRES",
+    }
+)
+
+
 @dataclass(frozen=True)
 class ReportLine:
     """One formatted output line emitted by `jobs` or `watch`."""
@@ -53,9 +68,20 @@ def format_active_job(
     lines = [ReportLine(header, lasting=job.state != "RUNNING")]
 
     if job.state == "PENDING" and job.reason and job.reason != "None":
-        lines.append(
-            ReportLine(f"job {job.job_id} ({job.name}): waiting ({job.reason})", lasting=False)
-        )
+        reason = job.reason.strip("()")
+        if reason in STUCK_PENDING_REASONS:
+            lines.append(
+                ReportLine(
+                    f"job {job.job_id} ({job.name}): cannot start ({reason}); inspect or cancel "
+                    f"with 'singularity-hpc stop {job.job_id}'",
+                    level=logging.WARNING,
+                    lasting=True,
+                )
+            )
+        else:
+            lines.append(
+                ReportLine(f"job {job.job_id} ({job.name}): waiting ({reason})", lasting=False)
+            )
 
     if job.state == "RUNNING" and probe is not None:
         has_output, quiet_s, tail = probe

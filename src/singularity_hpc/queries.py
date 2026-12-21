@@ -42,7 +42,10 @@ def fetch_qos(session: Session) -> QosLimits:
     assoc_cmd = (
         'sacctmgr -n -P show assoc where user="$USER" format=User,Account,Partition,QOS,DefaultQOS'
     )
-    qos_cmd = "sacctmgr -n -P show qos format=Name,MaxTRESPU,MaxWall,MaxJobsPU,MaxSubmitPU"
+    qos_cmd = (
+        "sacctmgr -n -P show qos "
+        "format=Name,MaxTRES,MaxTRESPU,MinTRES,MaxWall,MaxJobsPU,MaxSubmitPU,Flags"
+    )
     raw = capture_remote(
         session,
         [

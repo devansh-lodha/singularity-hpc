@@ -37,7 +37,10 @@ SCONTROL_FIXTURE = (
 )
 
 ASSOC_FIXTURE = "alice|faculty||32c2g5dw|32c2g5dw\n"
-QOS_FIXTURE = "normal||||\n32c2g5dw|cpu=32,gres/gpu=2|5-00:00:00||\n"
+QOS_FIXTURE = (
+    "normal|0|||||||\n"
+    "32c2g5dw|cpu=32,gres/gpu=2|cpu=32,gres/gpu=2|gres/gpu=1|5-00:00:00|||DenyOnLimit\n"
+)
 
 LFS_FIXTURE = """\
 Disk quotas for usr alice (uid 10089):
@@ -80,6 +83,8 @@ def test_parse_qos_and_lustre() -> None:
     assert qos.account == "faculty"
     assert qos.max_cpus == 32
     assert qos.max_gpus == 2
+    assert qos.min_gpus == 1
+    assert qos.deny_on_limit is True
     assert qos.max_wall_seconds == 5 * 86400
 
     quota = parse_lustre_quota(LFS_FIXTURE)
@@ -126,8 +131,18 @@ def test_time_memory_and_array_parsers() -> None:
 
 
 def test_validate_job_spec_enforces_qos_and_array_concurrency() -> None:
-    """QoS limits account for active jobs and `--array` concurrency caps."""
-    qos = QosLimits("32c2g5dw", "faculty", 32, 2, 5 * 86400, None, None)
+    """QoS limits enforce MinTRES, active jobs, local caps, and `--array` concurrency."""
+    qos = QosLimits(
+        "32c2g5dw",
+        "faculty",
+        32,
+        2,
+        5 * 86400,
+        None,
+        None,
+        min_gpus=1,
+        deny_on_limit=True,
+    )
     cfg = ClusterConfig(project="p1", max_hours=48.0)
     existing = [
         ActiveJob(
@@ -152,11 +167,15 @@ def test_validate_job_spec_enforces_qos_and_array_concurrency() -> None:
     ok_spec = JobSpec("run", 8, 1, "32G", "12:00:00", ("python", "train.py"))
     assert validate_job_spec(ok_spec, qos, existing, cfg) == []
 
+    no_gpu = JobSpec("cpu-only", 4, 0, "16G", "01:00:00", ("python", "prep.py"))
+    problems = validate_job_spec(no_gpu, qos, [], cfg)
+    assert any("requires at least 1 GPU per job" in p for p in problems)
+
     too_many_gpus = JobSpec("sweep", 8, 1, "32G", "12:00:00", ("python", "train.py"), array="0-5%2")
     problems = validate_job_spec(too_many_gpus, qos, existing, cfg)
     assert any("GPUs would reach 3" in p for p in problems)
 
-    too_long = JobSpec("long", 4, 0, "16G", "3-00:00:00", ("python", "prep.py"))
+    too_long = JobSpec("long", 4, 1, "16G", "3-00:00:00", ("python", "prep.py"))
     problems = validate_job_spec(too_long, qos, [], cfg)
     assert any("exceeds limit 2-00:00:00" in p for p in problems)
 
@@ -185,6 +204,7 @@ def test_render_batch_script_is_valid_bash_and_safe() -> None:
     assert "--nodes" not in script
     assert "export OMP_NUM_THREADS=8" in script
     assert "export HF_HUB_OFFLINE=1" in script
+    assert "export UV_OFFLINE=1" in script
     assert "unset CONDA_DEFAULT_ENV" in script
 
     bash_bin = shutil.which("bash")
