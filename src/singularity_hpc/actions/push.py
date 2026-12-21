@@ -7,7 +7,7 @@ import logging
 import shlex
 import subprocess
 import uuid
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
 from singularity_hpc.paths import resolve_inside
@@ -109,27 +109,31 @@ def _push_sync(session: Session, source: Path, args: argparse.Namespace) -> None
     if not source.exists():
         msg = f"local source path does not exist: {source}"
         raise FileNotFoundError(msg)
-    rel_target = args.to or "code/sync"
+    is_dir = source.is_dir()
+    rel_target = args.to or ("code/sync" if is_dir else f"code/sync/{source.name}")
     dest = resolve_inside(session.layout.project_dir, rel_target)
-    run_remote(session, [shlex.join(["mkdir", "-p", dest])], ensure_dirs=True)
+    mkdir_target = dest if is_dir else str(PurePosixPath(dest).parent)
+    run_remote(session, [shlex.join(["mkdir", "-p", mkdir_target])], ensure_dirs=True)
 
     ssh_cmd = shlex.join([require_binary("ssh"), *SSH_BASE_OPTIONS, *SSH_TRANSFER_OPTIONS])
     rsync_cmd = [
         require_binary("rsync"),
         "-az",
-        "--delete",
+        "--chmod=go-rwx",
+        *(["--delete"] if is_dir else []),
         "-e",
         ssh_cmd,
         *(f"--exclude={pattern}" for pattern in SYNC_EXCLUDES),
     ]
-    src_str = f"{source}/" if source.is_dir() else str(source)
+    src_str = f"{source}/" if is_dir else str(source)
     remote_spec = (
-        f"{session.config.ssh_alias}:{dest}/"
-        if source.is_dir()
-        else (f"{session.config.ssh_alias}:{dest}")
+        f"{session.config.ssh_alias}:{dest}/" if is_dir else f"{session.config.ssh_alias}:{dest}"
     )
     subprocess.run([*rsync_cmd, src_str, remote_spec], check=True)  # noqa: S603
-    logger.info("synced %s to %s (submit with --workdir %s)", source, dest, rel_target)
+    if is_dir:
+        logger.info("synced %s to %s (submit with --workdir %s)", source, dest, rel_target)
+    else:
+        logger.info("synced file %s to %s", source, dest)
 
 
 def run_push(session: Session, args: argparse.Namespace) -> None:

@@ -1,0 +1,19 @@
+name: Feature request
+description: Suggest a new guard, workflow recipe, or improvement for singularity-hpc
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What workflow on Singularity is missing, awkward, or error-prone today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed improvement
+      description: Describe how this fits cleanly into the existing 10-command basis, guards, or documentation.
+    validations:
+      required: true

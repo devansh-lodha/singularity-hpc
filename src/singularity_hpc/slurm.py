@@ -33,8 +33,11 @@ SLURM_TIME_RE = re.compile(r"^(?:(\d+)-)?(\d+):(\d{2})(?::(\d{2}))?$")
 ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 ARRAY_SPEC_RE = re.compile(r"^[0-9,\-:]+(?:%(\d+))?$")
 
-# Fixed `|`-delimited squeue format (no field-width truncation).
-SQUEUE_FORMAT = "%i|%j|%T|%P|%C|%m|%b|%M|%l|%R|%N|%V|%S|%Z|%o"
+# Fixed `|`-delimited squeue -O format (zero field-width truncation, includes real StdOut).
+SQUEUE_FORMAT = (
+    "JobArrayID:|,Name:|,State:|,Partition:|,NumCPUs:|,MinMemory:|,tres-per-node:|,"
+    "TimeUsed:|,TimeLimit:|,Reason:|,NodeList:|,SubmitTime:|,StartTime:|,WorkDir:|,StdOut:"
+)
 SACCT_FIELDS = (
     "JobID,JobName,State,ExitCode,Elapsed,Timelimit,AllocTRES,MaxRSS,TotalCPU,NodeList,WorkDir"
 )
@@ -409,8 +412,41 @@ def parse_lustre_quota(text: str) -> LustreQuota | None:
     return None
 
 
+def expand_slurm_log_path(template: str, job_id: str, job_name: str) -> str:
+    """Expand Slurm filename tokens (`%j`, `%A`, `%a`, `%x`) in an `squeue` `StdOut` path."""
+    cleaned = template.strip()
+    if not cleaned or cleaned in {"(null)", "N/A"}:
+        return ""
+    if "_" in job_id:
+        base_id, task_id = job_id.split("_", 1)
+    else:
+        base_id, task_id = job_id, ""
+    out = cleaned.replace("%x", job_name).replace("%A", base_id).replace("%j", job_id)
+    if task_id and not task_id.startswith("["):
+        out = out.replace("%a", task_id)
+    return out
+
+
+def effective_active_usage(active_jobs: Sequence[ActiveJob]) -> tuple[int, int, int]:
+    """Return `(used_cpus, used_gpus, active_count)` excluding array-throttled pending rows.
+
+    Slurm lists throttled array tasks (`JobArrayTaskLimit`) alongside running tasks, which would
+    otherwise double-count CPUs and GPUs already bounded by `%K`.
+    """
+    counted = [
+        job
+        for job in active_jobs
+        if not (job.state == "PENDING" and job.reason.strip("()") == "JobArrayTaskLimit")
+    ]
+    return (
+        sum(job.cpus for job in counted),
+        sum(job.gpus for job in counted),
+        len(counted),
+    )
+
+
 def parse_squeue(text: str) -> list[ActiveJob]:
-    """Parse `squeue -h -o SQUEUE_FORMAT` output into `ActiveJob` records."""
+    """Parse `squeue -h -O SQUEUE_FORMAT` output into `ActiveJob` records."""
     jobs: list[ActiveJob] = []
     expected_fields = 15
     for raw in text.splitlines():
@@ -419,10 +455,12 @@ def parse_squeue(text: str) -> list[ActiveJob]:
         parts = raw.split("|", expected_fields - 1)
         if len(parts) < expected_fields:
             continue
+        job_id = parts[0].strip()
+        name = parts[1].strip()
         jobs.append(
             ActiveJob(
-                job_id=parts[0].strip(),
-                name=parts[1].strip(),
+                job_id=job_id,
+                name=name,
                 state=parts[2].strip(),
                 partition=parts[3].strip(),
                 cpus=int(parts[4].strip() or "0"),
@@ -435,7 +473,7 @@ def parse_squeue(text: str) -> list[ActiveJob]:
                 submit_time=parts[11].strip(),
                 start_time=parts[12].strip(),
                 work_dir=parts[13].strip(),
-                stdout_path=parts[14].strip(),
+                stdout_path=expand_slurm_log_path(parts[14], job_id, name),
             )
         )
     return jobs
@@ -599,9 +637,7 @@ def validate_job_spec(
         int(config.max_hours * SECONDS_PER_HOUR) if config.max_hours is not None else None,
     )
 
-    used_cpus = sum(j.cpus for j in active_jobs)
-    used_gpus = sum(j.gpus for j in active_jobs)
-    used_jobs = len(active_jobs)
+    used_cpus, used_gpus, used_jobs = effective_active_usage(active_jobs)
     new_cpus = spec.cpus * concurrency
     new_gpus = spec.gpus * concurrency
 

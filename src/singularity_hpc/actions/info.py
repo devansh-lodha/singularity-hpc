@@ -12,7 +12,7 @@ from singularity_hpc.queries import (
     fetch_nodes,
     fetch_qos,
 )
-from singularity_hpc.slurm import format_slurm_time
+from singularity_hpc.slurm import effective_active_usage, format_slurm_time
 
 if TYPE_CHECKING:
     import argparse
@@ -64,8 +64,7 @@ def run_info(session: Session, _args: argparse.Namespace) -> None:
     wall = (
         format_slurm_time(qos.max_wall_seconds) if qos.max_wall_seconds is not None else "unlimited"
     )
-    used_cpus = sum(j.cpus for j in active)
-    used_gpus = sum(j.gpus for j in active)
+    used_cpus, used_gpus, active_count = effective_active_usage(active)
     min_gpu_note = f", min {qos.min_gpus} GPU/job" if qos.min_gpus > 0 else ""
     flags_note = " [DenyOnLimit]" if qos.deny_on_limit else ""
     logger.info(
@@ -76,7 +75,7 @@ def run_info(session: Session, _args: argparse.Namespace) -> None:
         qos.max_cpus if qos.max_cpus is not None else "unlimited",
         used_gpus,
         qos.max_gpus if qos.max_gpus is not None else "unlimited",
-        len(active),
+        active_count,
         wall,
         min_gpu_note,
         flags_note,

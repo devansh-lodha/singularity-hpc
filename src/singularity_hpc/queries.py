@@ -69,7 +69,7 @@ def fetch_lustre_quota(session: Session) -> LustreQuota | None:
 
 def fetch_active_jobs(session: Session) -> list[ActiveJob]:
     """Query queued and running Slurm jobs owned by the authenticated user."""
-    cmd = f'squeue -h -u "$USER" -o {shlex.quote(SQUEUE_FORMAT)}'
+    cmd = f'squeue -h -u "$USER" -O {shlex.quote(SQUEUE_FORMAT)}'
     raw = capture_remote(session, [cmd])
     return parse_squeue(raw)
 
@@ -82,14 +82,20 @@ def fetch_finished_jobs(session: Session, *, days: int = 7) -> list[FinishedJob]
     return parse_sacct(raw)
 
 
+def _canonical_home(path: str) -> str:
+    """Normalize Singularity's `/iitgn/home/` symlink target to `/home/` for comparison."""
+    if path.startswith("/iitgn/home/"):
+        return "/home/" + path.removeprefix("/iitgn/home/")
+    return path
+
+
 def is_project_job(work_dir: str, stdout_path: str, layout: RemoteLayout) -> bool:
     """Return True if a job's working directory or log file lies inside the active project."""
-    prefix = f"{layout.project_dir}/"
-    return (
-        work_dir == layout.project_dir
-        or work_dir.startswith(prefix)
-        or stdout_path.startswith(prefix)
-    )
+    root = _canonical_home(layout.project_dir)
+    prefix = f"{root}/"
+    wd = _canonical_home(work_dir)
+    out = _canonical_home(stdout_path)
+    return wd == root or wd.startswith(prefix) or out.startswith(prefix)
 
 
 def fetch_log_probes(session: Session, paths: Sequence[str]) -> dict[str, tuple[bool, int, str]]:
@@ -102,7 +108,7 @@ def fetch_log_probes(session: Session, paths: Sequence[str]) -> dict[str, tuple[
     Returns:
         Mapping from path to `(exists_and_nonempty, quiet_seconds, last_nonempty_line)`.
     """
-    unique = [p for p in dict.fromkeys(paths) if p and not p.endswith("%j.out")]
+    unique = [p for p in dict.fromkeys(paths) if p and "%" not in p]
     if not unique:
         return {}
     lines: list[str] = ['now="$(date +%s)"']

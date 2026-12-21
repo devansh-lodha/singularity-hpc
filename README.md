@@ -10,27 +10,12 @@ A guarded, zero-dependency Python 3.14 CLI and [`agentskills.io`](https://agents
 
 Built so both IITGN researchers and AI coding agents (Claude Code, Codex, Antigravity, Cursor) can run reproducible batch workloads safely without risking Singularity's 1-week ban for login-node compute or interactive jobs.
 
-## How it works
-
-```mermaid
-flowchart LR
-    Local["Local Machine\nsingularity-hpc CLI\n(guards, QoS check, SHA-256, audit log)"]
-    Login["Singularity Login Node\n(singularity.iitgn.ac.in:2022)\nlightweight Slurm, lfs quota, tar/rsync only"]
-    Compute["Compute Nodes (node1, node2)\n8x NVIDIA L40S (48 GB), air-gapped\nnon-interactive sbatch jobs (--offline)"]
-    Lustre["Shared Lustre (/iitgn/home)\n500 GiB soft limit, 21-day retention\nbin/, cache/, projects/<project>/"]
-
-    Local -- "SSH ControlMaster\n(read-only & sbatch)" --> Login
-    Local -- "Dedicated SSH\n(ControlPath=none push/pull)" --> Login
-    Login -- "sbatch (MinTRES >= 1 GPU)" --> Compute
-    Compute <--> Lustre
-```
-
 ## Getting started at IITGN
 
 ### 1. Cluster account and off-campus VPN access
 
 - Singularity account: request access through the CSE department form at https://cse.iitgn.ac.in/facilities/singularity/ and email `office.cse@iitgn.ac.in` with your supervisor in copy.
-- Off-campus access: Singularity is reachable only on the IITGN campus network or the IITGN campus VPN. If you are working from outside IITGN, write to **ISTF (Information Systems & Technology Facility, IITGN)** to request VPN access first.
+- Off-campus access: Singularity is reachable only on the IITGN campus network or the IITGN campus VPN. To connect from outside IITGN, email ISTF at `helpdesk.istf@iitgn.ac.in` to request VPN access.
 
 ### 2. Configure SSH keys
 
@@ -118,7 +103,7 @@ To share heavy caches cleanly within Singularity's 500 GiB soft quota while isol
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| `Could not resolve hostname singularity.iitgn.ac.in` | Off campus without VPN | Connect to IITGN campus VPN (write to ISTF if you need VPN access) |
+| `Could not resolve hostname singularity.iitgn.ac.in` | Off campus without VPN | Connect to IITGN campus VPN (email `helpdesk.istf@iitgn.ac.in` for VPN access) |
 | `Permission denied (publickey)` | SSH key not installed or wrong identity offered | Run `ssh-copy-id -i ~/.ssh/id_ed25519.pub singularity` and verify `IdentitiesOnly yes` in `~/.ssh/config` |
 | `QoS 32c2g5dw requires at least 1 GPU per job` | QoS `MinTRES` sets `gres/gpu=1` | Pass `--gpus 1` (or `2`) on `singularity-hpc submit` |
 | `Connection timed out` inside a running job | Compute nodes have no outbound internet | Stage wheels/models locally with `singularity-hpc push --mode sync` and pass `--offline` |
@@ -130,7 +115,7 @@ To share heavy caches cleanly within Singularity's 500 GiB soft quota while isol
 - [references/cluster.md](references/cluster.md): Verified hardware, Slurm QoS, networking, CUDA 12.8 / driver 570.86.10, storage, and security hygiene.
 - [references/workflows.md](references/workflows.md): Offline `uv` setup, PyTorch `cu128` builds, DDP, arrays, chaining, and artifact retrieval.
 - [references/permissions.md](references/permissions.md): Permission templates for Claude Code, Antigravity, Codex, and Cursor.
-- [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md), [CHANGELOG.md](CHANGELOG.md).
+- [CONTRIBUTING.md](CONTRIBUTING.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md), [SECURITY.md](SECURITY.md), [CHANGELOG.md](CHANGELOG.md).
 
 ## Development
 

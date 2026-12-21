@@ -12,4 +12,4 @@
 
 If you discover a security bug in `singularity-hpc` (such as shell injection, path traversal, or a guard bypass), please report it privately via GitHub Security Advisories on this repository instead of opening a public issue.
 
-If you observe a cluster-level configuration or infrastructure security issue on Singularity itself, please report it directly and privately to IITGN CSE (`office.cse@iitgn.ac.in`) or IITGN ISTF rather than posting cluster vulnerability details publicly.
+If you observe a cluster-level configuration or infrastructure security issue on Singularity itself, please report it directly and privately to IITGN CSE (`office.cse@iitgn.ac.in`) or ISTF (`helpdesk.istf@iitgn.ac.in`) rather than posting cluster vulnerability details publicly.
