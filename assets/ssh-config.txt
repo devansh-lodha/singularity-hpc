@@ -1,0 +1,15 @@
+# Add this block to ~/.ssh/config and replace <your-username> with your Singularity login.
+# Requires IITGN campus network or IITGN VPN.
+# Expected ED25519 host key: SHA256:FgSL45urHOPep4A6zjyEZWFjc70G35PZ6ezNf+KzROw
+
+Host singularity
+  HostName singularity.iitgn.ac.in
+  Port 2022
+  User <your-username>
+  IdentityFile ~/.ssh/id_ed25519
+  IdentitiesOnly yes
+  ControlMaster auto
+  ControlPath ~/.ssh/cm-%C
+  ControlPersist 10m
+  ServerAliveInterval 30
+  ServerAliveCountMax 4

@@ -1,0 +1,75 @@
+[project]
+name = "singularity-hpc"
+version = "0.1.0"
+description = "Guarded CLI and Agent Skill for IIT Gandhinagar's Singularity Slurm GPU cluster."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.14"
+authors = [{ name = "Devansh Lodha" }]
+keywords = ["slurm", "hpc", "iitgn", "singularity", "agent-skill", "cli"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Science/Research",
+    "Operating System :: POSIX",
+    "Operating System :: MacOS",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: System :: Clustering",
+]
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/devansh-lodha/singularity-hpc"
+Repository = "https://github.com/devanshlodha/singularity-hpc"
+Issues = "https://github.com/devansh-lodha/singularity-hpc/issues"
+
+[project.scripts]
+singularity-hpc = "singularity_hpc.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "pytest-xdist>=3.6",
+    "ruff>=0.11",
+    "ty",
+]
+
+[build-system]
+requires = ["uv_build>=0.13,<0.15"]
+build-backend = "uv_build"
+
+[tool.ruff]
+line-length = 100
+target-version = "py314"
+
+[tool.ruff.lint]
+select = ["ALL"]
+ignore = [
+    "COM812",
+    "COM819",
+    "D206",
+    "D300",
+    "E111",
+    "E114",
+    "E117",
+    "ISC002",
+    "Q000",
+    "Q001",
+    "Q002",
+    "Q003",
+    "W191",
+]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["INP001", "PLR2004", "S101"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--import-mode=importlib"
+
+[tool.ty.rules]
+all = "error"

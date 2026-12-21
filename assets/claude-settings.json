@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "allow": [
+      "Bash(singularity-hpc doctor)",
+      "Bash(singularity-hpc doctor *)",
+      "Bash(singularity-hpc info)",
+      "Bash(singularity-hpc info *)",
+      "Bash(singularity-hpc jobs)",
+      "Bash(singularity-hpc jobs *)",
+      "Bash(singularity-hpc watch)",
+      "Bash(singularity-hpc watch *)",
+      "Bash(singularity-hpc show)",
+      "Bash(singularity-hpc show *)",
+      "Bash(singularity-hpc pull *)",
+      "Bash(singularity-hpc submit --dry-run *)"
+    ],
+    "ask": [
+      "Bash(ssh *)",
+      "Bash(scp *)",
+      "Bash(sftp *)",
+      "Bash(rsync *)",
+      "Bash(singularity-hpc push)",
+      "Bash(singularity-hpc push *)",
+      "Bash(singularity-hpc submit *)",
+      "Bash(singularity-hpc stop *)",
+      "Bash(singularity-hpc clean *)",
+      "Bash(singularity-hpc pull * --replace)",
+      "Bash(singularity-hpc pull --replace *)"
+    ]
+  }
+}

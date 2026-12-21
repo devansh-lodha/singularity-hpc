@@ -1,0 +1,12 @@
+# Optional per-project configuration: place at your repository root as `.singularity.toml`.
+# Never commit usernames, passwords, or private IPs here.
+
+project = "my-research-project"
+ssh_alias = "singularity"
+
+# Optional local ceilings stricter than your Slurm QoS:
+# max_gpus = 1
+# max_cpus = 16
+# max_jobs = 4
+# max_hours = 24
+# poll_seconds = 180
