@@ -70,7 +70,7 @@ singularity-hpc info
 - [references/cluster.md](references/cluster.md): Verified hardware, Slurm QoS, air-gapped compute networking, CUDA 12.8, storage layout, and security hygiene.
 - [references/workflows.md](references/workflows.md): Offline `uv`/Python staging, PyTorch `cu128`, DDP, job arrays, chaining, and verified pulls.
 - [references/permissions.md](references/permissions.md): Recommended allow/ask/deny permission rules for AI coding agents.
-- [CONTRIBUTING.md](CONTRIBUTING.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md), [SECURITY.md](SECURITY.md), [CHANGELOG.md](CHANGELOG.md).
+- [CONTRIBUTING.md](CONTRIBUTING.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md), [SECURITY.md](SECURITY.md).
 
 ## Development
 
