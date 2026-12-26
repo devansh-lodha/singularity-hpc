@@ -12,6 +12,7 @@ from singularity_hpc.parsers import (
     expand_slurm_log_path,
     format_slurm_time,
     parse_array_concurrency,
+    parse_cluster_jobs,
     parse_log_probes,
     parse_lustre_quota,
     parse_mem_mib,
@@ -20,6 +21,7 @@ from singularity_hpc.parsers import (
     parse_sacct,
     parse_slurm_time,
     parse_squeue,
+    pending_gpu_demand,
 )
 
 
@@ -128,6 +130,8 @@ def test_parse_log_probes_with_marker_and_path_collision() -> None:
 def test_time_mem_and_array_parsers() -> None:
     """Time, memory, and array helpers parse valid inputs and reject invalid ones."""
     assert parse_slurm_time("1-02:30:00") == 86400 + 2 * 3600 + 30 * 60
+    assert parse_slurm_time("0:00", allow_zero=True) == 0
+    assert format_slurm_time(0) == "00:00:00"
     assert format_slurm_time(parse_slurm_time("02:15:00")) == "02:15:00"
     assert parse_mem_mib("64G") == pytest.approx(65536.0)
     assert parse_mem_mib("0K", allow_zero=True) == 0.0
@@ -140,3 +144,28 @@ def test_time_mem_and_array_parsers() -> None:
         parse_slurm_time("forever")
     with pytest.raises(ValueError, match="invalid Slurm --array"):
         parse_array_concurrency("abc")
+
+
+def test_parse_cluster_jobs_handles_tres_zero_time_pipes_and_pending_arrays() -> None:
+    """Parses `tres-alloc`, `tres-per-node` fallback, `0:00`/overtime, pipes in names, pending."""
+    raw = (
+        "101|RUNNING|node2|alice|cpu=16,gres/gpu=2,gres/gpu:l40s=2|N/A|1-02:00:00|None|train|v1\n"
+        "102|RUNNING|node1|bob||gres/gpu:L40S:1|0:00|None|finishing\n"
+        "103|RUNNING|node1|carol|cpu=8,gres/gpu:l40s=1|N/A|-0:05|None|overtime\n"
+        "104|RUNNING|node1|dave|cpu=4|N/A|UNLIMITED|None|cpu-only\n"
+        "200_[0-5%2]|PENDING|(null)|erin||gres/gpu:L40S:1|NOT_SET|(Resources)|sweep\n"
+        "garbage\n"
+    )
+    jobs = parse_cluster_jobs(raw)
+    assert len(jobs) == 5
+    assert (jobs[0].user, jobs[0].gpus, jobs[0].time_left_seconds, jobs[0].name) == (
+        "alice",
+        2,
+        93600,
+        "train|v1",
+    )
+    assert (jobs[1].gpus, jobs[1].time_left_seconds) == (1, 0)
+    assert (jobs[2].gpus, jobs[2].time_left_seconds) == (1, 0)
+    assert (jobs[3].gpus, jobs[3].time_left_seconds) == (0, None)
+    assert (jobs[4].state, jobs[4].node_list, jobs[4].reason) == ("PENDING", "", "Resources")
+    assert pending_gpu_demand(jobs) == (2, 2)

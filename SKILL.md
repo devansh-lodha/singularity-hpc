@@ -33,7 +33,7 @@ Read `references/cluster.md` before your first Singularity session for access (i
    singularity-hpc doctor
    singularity-hpc info
    ```
-   Confirm live free L40S GPUs, QoS `MinTRES` / `MaxTRESPU`, and Lustre usage.
+   Confirm live free L40S GPUs, GPU release ETAs, QoS `MinTRES` / `MaxTRESPU`, and Lustre usage. Pass `singularity-hpc info --queue` when GPUs are busy to inspect current GPU holders and waiting jobs.
 
 2. Push code cleanly (no credentials stored on Singularity):
    ```bash

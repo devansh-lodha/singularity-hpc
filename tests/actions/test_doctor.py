@@ -9,7 +9,7 @@ import subprocess
 from unittest.mock import MagicMock
 
 import pytest
-from factories import make_node, make_quota, make_session, make_standard_qos
+from factories import make_node, make_quota, make_session, make_snapshot, make_standard_qos
 
 import singularity_hpc.actions.doctor as doctor_mod
 from singularity_hpc.config import DEFAULT_HOST_KEY_SHA256, ClusterConfig
@@ -62,7 +62,13 @@ def test_doctor_happy_path(
     monkeypatch.setattr(
         doctor_mod,
         "fetch_cluster_snapshot",
-        MagicMock(return_value=([make_node()], make_standard_qos(), [], make_quota(12.5, 500))),
+        MagicMock(
+            return_value=make_snapshot(
+                nodes=[make_node()],
+                qos=make_standard_qos(),
+                quota=make_quota(12.5, 500),
+            )
+        ),
     )
 
     with caplog.at_level(logging.INFO):

@@ -130,10 +130,15 @@ def build_parser() -> argparse.ArgumentParser:
         parents=[common],
         help="Verify VPN, SSH config, host key, home privacy, and live QoS.",
     )
-    sub.add_parser(
+    p_info = sub.add_parser(
         "info",
         parents=[common],
-        help="Show free L40S GPUs, CPUs, RAM, live QoS, and Lustre quota.",
+        help="Show free L40S GPUs, CPUs, RAM, GPU release times, live QoS, and Lustre quota.",
+    )
+    p_info.add_argument(
+        "--queue",
+        action="store_true",
+        help="Include per-job running GPU holders and pending queue details.",
     )
 
     p_jobs = sub.add_parser(

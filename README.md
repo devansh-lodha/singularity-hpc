@@ -54,7 +54,7 @@ singularity-hpc info
 | Command | Mode | What it does |
 |---|---|---|
 | `doctor` | Read-only | Verify SSH config, VPN reachability, pinned host key, key auth, `chmod 700 ~`, `uv`, live QoS, and Lustre quota |
-| `info` | Read-only | Live per-node L40S GPUs, CPUs, real free RAM, live QoS (`MinTRES`, `MaxTRESPU`, `DenyOnLimit`), and Lustre quota |
+| `info [--queue]` | Read-only | Live per-node L40S GPUs, CPUs, real free RAM, GPU release ETAs, queue summary (`--queue` for per-job details), live QoS, and Lustre quota |
 | `jobs [--finished] [--days N] [--all]` | Read-only | Active (`squeue`) and completed (`sacct`) jobs with `MaxRSS`, exit codes, log tails, and stuck/hang/OOM alerts |
 | `watch [--stop-on-warning] [--interval S]` | Read-only | Rate-limited background monitor that exits on completion or the first new warning |
 | `show [path] [--lines N]` | Read-only | List a project directory or tail a text file inside the project workspace |
@@ -70,7 +70,7 @@ singularity-hpc info
 - [references/cluster.md](references/cluster.md): Verified hardware, Slurm QoS, air-gapped compute networking, CUDA 12.8, storage layout, and security hygiene.
 - [references/workflows.md](references/workflows.md): Offline `uv`/Python staging, PyTorch `cu128`, DDP, job arrays, chaining, and verified pulls.
 - [references/permissions.md](references/permissions.md): Recommended allow/ask/deny permission rules for AI coding agents.
-- [CONTRIBUTING.md](CONTRIBUTING.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md), [SECURITY.md](SECURITY.md), [CHANGELOG.md](CHANGELOG.md).
+- [CONTRIBUTING.md](CONTRIBUTING.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md), [SECURITY.md](SECURITY.md).
 
 ## Development
 

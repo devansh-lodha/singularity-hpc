@@ -19,9 +19,19 @@ def test_global_flags_accepted_before_and_after_subcommand() -> None:
     """`--project` and `--ssh-alias` parse identically before or after the subcommand."""
     parser = build_parser()
     before = parser.parse_args(["--project", "p1", "--ssh-alias", "s1", "info"])
-    after = parser.parse_args(["info", "--project", "p1", "--ssh-alias", "s1"])
-    assert (before.project, before.ssh_alias, before.action) == ("p1", "s1", "info")
-    assert (after.project, after.ssh_alias, after.action) == ("p1", "s1", "info")
+    after = parser.parse_args(["info", "--queue", "--project", "p1", "--ssh-alias", "s1"])
+    assert (before.project, before.ssh_alias, before.action, before.queue) == (
+        "p1",
+        "s1",
+        "info",
+        False,
+    )
+    assert (after.project, after.ssh_alias, after.action, after.queue) == (
+        "p1",
+        "s1",
+        "info",
+        True,
+    )
 
 
 def test_cli_handles_config_poll_ssh_timeout_and_sigint_cleanly(
