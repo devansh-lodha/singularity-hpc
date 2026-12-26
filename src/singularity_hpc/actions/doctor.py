@@ -148,7 +148,9 @@ def run_doctor(config: ClusterConfig, _args: argparse.Namespace) -> None:
             "(copy verified Linux uv binary from laptop)"
         )
 
-    _nodes, qos, _active, quota = fetch_cluster_snapshot(session)
+    snapshot = fetch_cluster_snapshot(session)
+    qos = snapshot.qos
+    quota = snapshot.quota
     wall = (
         format_slurm_time(qos.max_wall_seconds) if qos.max_wall_seconds is not None else "unlimited"
     )

@@ -6,7 +6,8 @@ All notable changes to `singularity-hpc` are documented in this file.
 
 ### Added
 
-- `info` prints one line on when GPUs free up: the next running-job releases by time limit (an upper bound, since jobs often end early) and the earliest moment a full QoS share of GPUs is free on one node.
+- `info` now reports when running GPU jobs reach their time limits (with owner usernames and earliest time a full per-job GPU share frees on one allocatable node) plus a pending queue summary, batched inside the existing single SSH round-trip.
+- `info --queue` lists per-job running GPU holders and waiting queue entries for the partition.
 
 ## [0.1.0] - 2026-12-21
 

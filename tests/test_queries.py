@@ -10,8 +10,8 @@ from factories import assert_valid_bash, make_active_job, make_session
 import singularity_hpc.queries as queries_mod
 from singularity_hpc.queries import (
     SECTION_MARKER,
+    build_cluster_snapshot_lines,
     fetch_cluster_snapshot,
-    fetch_gpu_releases,
     fetch_qos_and_active,
     is_project_job,
     select_project_active,
@@ -21,8 +21,18 @@ if TYPE_CHECKING:
     import pytest
 
 
+def test_build_cluster_snapshot_lines_passes_bash_syntax_check() -> None:
+    """The batched snapshot script passes `bash -n` and scopes cluster `squeue` to partition."""
+    lines = build_cluster_snapshot_lines("gpu")
+    script = "\n".join(lines)
+    assert_valid_bash(script)
+    assert "-p gpu" in script
+    assert "-t R,PD" in script
+    assert "|| true" in lines[-1]
+
+
 def test_fetch_cluster_snapshot_splits_batched_sections(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Single batched SSH response is split into nodes, QoS, active jobs, and Lustre quota."""
+    """Single batched SSH response parses nodes, QoS, active jobs, Lustre quota, and queue."""
     node_row = (
         "NodeName=node1 CPUAlloc=0 CPUTot=128 CPULoad=0.1 Gres=gpu:L40S:4 "
         "RealMemory=515146 AllocMem=0 FreeMem=500000 State=IDLE "
@@ -33,6 +43,7 @@ def test_fetch_cluster_snapshot_splits_batched_sections(monkeypatch: pytest.Monk
         "2026-12-21T10:00:00|2026-12-21T10:00:01|/home/alice/singularity-hpc/projects/demo|"
         "/home/alice/singularity-hpc/projects/demo/logs/train-10.out"
     )
+    cluster_row = "10|RUNNING|node1|alice|cpu=8,gres/gpu=1|gres/gpu:L40S:1|00:55:00|None|train"
     sep = f"\n{SECTION_MARKER}\n"
     payload = sep.join(
         [
@@ -41,15 +52,19 @@ def test_fetch_cluster_snapshot_splits_batched_sections(monkeypatch: pytest.Monk
             "32c2g5dw|cpu=32,gres/gpu=2|cpu=32,gres/gpu=2|gres/gpu=1|5-00:00:00|||DenyOnLimit",
             active_row,
             " /iitgn 1048576 0 0 - 42 0 0 -",
+            cluster_row,
         ]
     )
     monkeypatch.setattr(queries_mod, "capture_remote", lambda _s, _lines: payload)
-    nodes, qos, active, quota = fetch_cluster_snapshot(make_session())
-    assert len(nodes) == 1
-    assert qos.name == "32c2g5dw"
-    assert len(active) == 1
-    assert quota is not None
-    assert quota.files == 42
+    snapshot = fetch_cluster_snapshot(make_session())
+    assert len(snapshot.nodes) == 1
+    assert snapshot.qos.name == "32c2g5dw"
+    assert len(snapshot.active) == 1
+    assert snapshot.quota is not None
+    assert snapshot.quota.files == 42
+    assert len(snapshot.cluster_jobs) == 1
+    assert snapshot.cluster_jobs[0].user == "alice"
+    assert snapshot.cluster_jobs[0].time_left_seconds == 3300
 
 
 def test_fetch_qos_and_active_batched(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -98,17 +113,3 @@ def test_fetch_log_probes_generates_valid_bash(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(queries_mod, "capture_remote", fake_capture)
     queries_mod.fetch_log_probes(make_session(), ["/home/alice/logs/a b.out"])
     assert_valid_bash("\n".join(captured))
-
-
-def test_fetch_gpu_releases_uses_valid_read_only_squeue(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The release query is one plain `squeue` (valid bash) and its rows are parsed."""
-    seen: list[str] = []
-
-    def fake(_s: object, lines: list[str]) -> str:
-        seen.extend(lines)
-        return "node1|gres/gpu:L40S:1|02:00:00\n"
-
-    monkeypatch.setattr(queries_mod, "capture_remote", fake)
-    assert fetch_gpu_releases(make_session()) == [("node1", 1, 7200)]
-    assert_valid_bash("\n".join(seen))
-    assert seen == ["squeue -h -t R -o '%N|%b|%L'"]

@@ -7,7 +7,15 @@ import shutil
 import subprocess
 
 from singularity_hpc.config import ClusterConfig
-from singularity_hpc.models import ActiveJob, FinishedJob, LustreQuota, NodeStatus, QosLimits
+from singularity_hpc.models import (
+    ActiveJob,
+    ClusterJob,
+    ClusterSnapshot,
+    FinishedJob,
+    LustreQuota,
+    NodeStatus,
+    QosLimits,
+)
 from singularity_hpc.paths import RemoteLayout
 from singularity_hpc.ssh import Session
 
@@ -54,6 +62,7 @@ def make_standard_qos() -> QosLimits:
 def make_node(
     name: str = "node1",
     *,
+    state: str = "MIXED",
     cpus_alloc: int = 16,
     gpus_alloc: int = 1,
     free_mem_mib: int = 400_000,
@@ -61,7 +70,7 @@ def make_node(
     """Create a realistic Singularity L40S `NodeStatus`."""
     return NodeStatus(
         name=name,
-        state="MIXED",
+        state=state,
         cpus_total=128,
         cpus_alloc=cpus_alloc,
         gpus_total=4,
@@ -115,6 +124,48 @@ def make_active_job(  # noqa: PLR0913
         start_time="2026-12-21T10:00:05",
         work_dir=work_dir,
         stdout_path=resolved_stdout,
+    )
+
+
+def make_cluster_job(  # noqa: PLR0913
+    job_id: str = "201",
+    *,
+    user: str = "alice",
+    name: str = "train",
+    state: str = "RUNNING",
+    node_list: str = "node1",
+    gpus: int = 1,
+    time_left_seconds: int | None = 3600,
+    reason: str = "None",
+) -> ClusterJob:
+    """Create a realistic partition-wide `ClusterJob`."""
+    return ClusterJob(
+        job_id=job_id,
+        user=user,
+        name=name,
+        state=state,
+        node_list=node_list,
+        gpus=gpus,
+        time_left_seconds=time_left_seconds,
+        reason=reason,
+    )
+
+
+def make_snapshot(
+    *,
+    nodes: list[NodeStatus] | None = None,
+    qos: QosLimits | None = None,
+    active: list[ActiveJob] | None = None,
+    quota: LustreQuota | None = None,
+    cluster_jobs: list[ClusterJob] | None = None,
+) -> ClusterSnapshot:
+    """Create a `ClusterSnapshot` with sensible Singularity defaults."""
+    return ClusterSnapshot(
+        nodes=tuple(nodes if nodes is not None else [make_node()]),
+        qos=qos if qos is not None else make_standard_qos(),
+        active=tuple(active if active is not None else []),
+        quota=quota,
+        cluster_jobs=tuple(cluster_jobs if cluster_jobs is not None else []),
     )
 
 

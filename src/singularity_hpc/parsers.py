@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 from singularity_hpc.models import (
     ActiveJob,
+    ClusterJob,
     FinishedJob,
     LustreQuota,
     NodeStatus,
@@ -31,6 +32,10 @@ COLLAPSED_ARRAY_RE = re.compile(r"^(\d+)_\[([^\]]+)\]$")
 SQUEUE_FORMAT = (
     "JobArrayID:|,Name:|,State:|,Partition:|,NumCPUs:|,MinMemory:|,tres-per-node:|,"
     "TimeUsed:|,TimeLimit:|,Reason:|,NodeList:|,SubmitTime:|,StartTime:|,WorkDir:|,StdOut:"
+)
+CLUSTER_SQUEUE_FORMAT = (
+    "JobArrayID:|,State:|,NodeList:|,UserName:|,tres-alloc:|,"
+    "tres-per-node:|,TimeLeft:|,Reason:|,Name:"
 )
 SACCT_FIELDS = (
     "JobID,JobName,State,ExitCode,Elapsed,Timelimit,AllocTRES,MaxRSS,TotalCPU,NodeList,WorkDir"
@@ -61,8 +66,8 @@ def parse_gres_gpu_count(raw: str) -> int:
     return 0
 
 
-def parse_slurm_time(text: str) -> int:
-    """Parse a Slurm duration (`D-HH:MM:SS`, `HH:MM:SS`, or `MM:SS`) into positive seconds."""
+def parse_slurm_time(text: str, *, allow_zero: bool = False) -> int:
+    """Parse a Slurm duration (`D-HH:MM:SS`, `HH:MM:SS`, or `MM:SS`) into seconds."""
     cleaned = text.strip()
     match = SLURM_TIME_RE.fullmatch(cleaned)
     if match is None:
@@ -79,15 +84,16 @@ def parse_slurm_time(text: str) -> int:
     total = (
         days * SECONDS_PER_DAY + hours * SECONDS_PER_HOUR + minutes * SECONDS_PER_MINUTE + seconds
     )
-    if total <= 0:
+    if total < 0 or (total == 0 and not allow_zero):
         msg = f"Slurm time must be positive, got {text!r}"
         raise ValueError(msg)
     return total
 
 
 def format_slurm_time(seconds: int) -> str:
-    """Format a positive duration in seconds into Slurm `D-HH:MM:SS` or `HH:MM:SS`."""
-    days, rem = divmod(seconds, SECONDS_PER_DAY)
+    """Format a non-negative duration in seconds into Slurm `D-HH:MM:SS` or `HH:MM:SS`."""
+    clamped = max(0, seconds)
+    days, rem = divmod(clamped, SECONDS_PER_DAY)
     hours, rem = divmod(rem, SECONDS_PER_HOUR)
     minutes, secs = divmod(rem, SECONDS_PER_MINUTE)
     if days:
@@ -329,27 +335,83 @@ def effective_active_usage(active_jobs: Sequence[ActiveJob]) -> tuple[int, int, 
     return cpus, gpus, count
 
 
-def parse_gpu_releases(text: str) -> list[tuple[str, int, int]]:
-    """Parse `squeue -h -t R -o '%N|%b|%L'` into `(node, gpus, seconds_left)`, soonest first.
+def _extract_job_gpus(tres_alloc: str, tres_per_node: str) -> int:
+    tres_map = parse_tres_map(tres_alloc)
+    direct = tres_map.get("gres/gpu", "")
+    if direct.isdigit():
+        return int(direct)
+    typed_total = sum(
+        int(val) for key, val in tres_map.items() if key.startswith("gres/gpu:") and val.isdigit()
+    )
+    if typed_total > 0:
+        return typed_total
+    return parse_gres_gpu_count(tres_per_node)
 
-    Rows without a single plain node name, without GPUs, or with an unlimited or invalid
-    remaining time (`UNLIMITED`, `INVALID`) are skipped.
-    """
-    rows: list[tuple[str, int, int]] = []
+
+def _opt_time_left_seconds(raw: str) -> int | None:
+    cleaned = raw.strip()
+    if not cleaned or cleaned.upper() in {"UNLIMITED", "NOT_SET", "INVALID", "N/A"}:
+        return None
+    if cleaned.startswith("-"):
+        return 0
+    try:
+        return parse_slurm_time(cleaned, allow_zero=True)
+    except ValueError:
+        return None
+
+
+def parse_cluster_jobs(text: str) -> list[ClusterJob]:
+    """Parse `squeue -h -p <partition> -t R,PD -O CLUSTER_SQUEUE_FORMAT` into `ClusterJob` rows."""
+    jobs: list[ClusterJob] = []
+    expected_fields = 9
     for raw in text.splitlines():
-        parts = raw.strip().split("|")
-        if len(parts) != 3:  # noqa: PLR2004
+        if not raw.strip():
             continue
-        node, gres, left = (part.strip() for part in parts)
-        gpus = parse_gres_gpu_count(gres)
-        if not node or "[" in node or "," in node or gpus == 0:
+        parts = raw.split("|", expected_fields - 1)
+        if len(parts) < expected_fields:
             continue
-        try:
-            seconds = parse_slurm_time(left)
-        except ValueError:
+        job_id = parts[0].strip()
+        state = parts[1].strip().upper()
+        node_list = parts[2].strip()
+        user = parts[3].strip()
+        gpus = _extract_job_gpus(parts[4].strip(), parts[5].strip())
+        time_left = _opt_time_left_seconds(parts[6])
+        reason = parts[7].strip().strip("()")
+        name = parts[8].strip()
+        if not job_id or not state:
             continue
-        rows.append((node, gpus, seconds))
-    return sorted(rows, key=lambda row: row[2])
+        jobs.append(
+            ClusterJob(
+                job_id=job_id,
+                user=user,
+                name=name,
+                state=state,
+                node_list="" if node_list in {"(null)", "N/A"} else node_list,
+                gpus=gpus,
+                time_left_seconds=time_left,
+                reason=reason,
+            )
+        )
+    return jobs
+
+
+def pending_gpu_demand(cluster_jobs: Sequence[ClusterJob]) -> tuple[int, int]:
+    """Return `(pending_count, pending_gpus)` across waiting partition jobs."""
+    count = 0
+    gpus = 0
+    for job in cluster_jobs:
+        if job.state != "PENDING":
+            continue
+        multiplier = 1
+        match = COLLAPSED_ARRAY_RE.fullmatch(job.job_id)
+        if match is not None:
+            try:
+                multiplier = parse_array_concurrency(match.group(2))
+            except ValueError:
+                multiplier = 1
+        count += multiplier
+        gpus += job.gpus * multiplier
+    return count, gpus
 
 
 def parse_squeue(text: str) -> list[ActiveJob]:

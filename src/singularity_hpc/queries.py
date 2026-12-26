@@ -7,11 +7,13 @@ import shlex
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
+from singularity_hpc.models import ClusterSnapshot
 from singularity_hpc.parsers import (
+    CLUSTER_SQUEUE_FORMAT,
     PROBE_MARKER,
     SACCT_FIELDS,
     SQUEUE_FORMAT,
-    parse_gpu_releases,
+    parse_cluster_jobs,
     parse_log_probes,
     parse_lustre_quota,
     parse_nodes,
@@ -27,8 +29,6 @@ if TYPE_CHECKING:
     from singularity_hpc.models import (
         ActiveJob,
         FinishedJob,
-        LustreQuota,
-        NodeStatus,
         QosLimits,
     )
     from singularity_hpc.paths import RemoteLayout
@@ -42,7 +42,6 @@ _QOS_CMD = (
     "sacctmgr -n -P show qos "
     "format=Name,MaxTRES,MaxTRESPU,MinTRES,MaxWall,MaxJobsPU,MaxSubmitPU,Flags"
 )
-_RUNNING_GPUS_CMD = "squeue -h -t R -o '%N|%b|%L'"
 _LFS_CMD = 'if command -v lfs >/dev/null 2>&1; then lfs quota -u "$USER" /iitgn || true; fi'
 
 
@@ -50,38 +49,41 @@ def _sep() -> str:
     return f"printf '%s\\n' {shlex.quote(SECTION_MARKER)}"
 
 
-def fetch_cluster_snapshot(
-    session: Session,
-) -> tuple[list[NodeStatus], QosLimits, list[ActiveJob], LustreQuota | None]:
-    """Fetch nodes, QoS, active jobs, and Lustre quota in a single batched SSH call."""
-    squeue_cmd = f'squeue -h -u "$USER" -O {shlex.quote(SQUEUE_FORMAT)}'
-    raw = capture_remote(
-        session,
-        [
-            "scontrol show node -o",
-            _sep(),
-            _ASSOC_CMD,
-            _sep(),
-            _QOS_CMD,
-            _sep(),
-            squeue_cmd,
-            _sep(),
-            _LFS_CMD,
-        ],
+def build_cluster_snapshot_lines(partition: str) -> list[str]:
+    """Build the single batched bash script fetching nodes, QoS, active, quota, and queue."""
+    user_squeue = f'squeue -h -u "$USER" -O {shlex.quote(SQUEUE_FORMAT)}'
+    cluster_squeue = (
+        f"squeue -h -p {shlex.quote(partition)} -t R,PD "
+        f"-O {shlex.quote(CLUSTER_SQUEUE_FORMAT)} || true"
     )
+    return [
+        "scontrol show node -o",
+        _sep(),
+        _ASSOC_CMD,
+        _sep(),
+        _QOS_CMD,
+        _sep(),
+        user_squeue,
+        _sep(),
+        _LFS_CMD,
+        _sep(),
+        cluster_squeue,
+    ]
+
+
+def fetch_cluster_snapshot(session: Session) -> ClusterSnapshot:
+    """Fetch nodes, QoS, active user jobs, Lustre quota, and partition queue in one SSH call."""
+    raw = capture_remote(session, build_cluster_snapshot_lines(session.config.partition))
     parts = raw.split(SECTION_MARKER)
-    while len(parts) < 5:  # noqa: PLR2004
+    while len(parts) < 6:  # noqa: PLR2004
         parts.append("")
-    nodes = parse_nodes(parts[0])
-    qos = parse_qos(parts[1], parts[2], partition=session.config.partition)
-    active = parse_squeue(parts[3])
-    quota = parse_lustre_quota(parts[4])
-    return nodes, qos, active, quota
-
-
-def fetch_gpu_releases(session: Session) -> list[tuple[str, int, int]]:
-    """Fetch every user's running GPU jobs as `(node, gpus, seconds_left)`, soonest first."""
-    return parse_gpu_releases(capture_remote(session, [_RUNNING_GPUS_CMD]))
+    return ClusterSnapshot(
+        nodes=tuple(parse_nodes(parts[0])),
+        qos=parse_qos(parts[1], parts[2], partition=session.config.partition),
+        active=tuple(parse_squeue(parts[3])),
+        quota=parse_lustre_quota(parts[4]),
+        cluster_jobs=tuple(parse_cluster_jobs(parts[5])),
+    )
 
 
 def fetch_qos_and_active(session: Session) -> tuple[QosLimits, list[ActiveJob]]:

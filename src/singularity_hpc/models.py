@@ -5,6 +5,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+UNAVAILABLE_NODE_STATES = frozenset(
+    {"DOWN", "DRAIN", "DRAINED", "DRAINING", "FAIL", "FAILING", "MAINT", "NOT_RESPONDING"}
+)
+
 
 @dataclass(frozen=True)
 class NodeStatus:
@@ -30,6 +34,12 @@ class NodeStatus:
     def gpus_free(self) -> int:
         """Unallocated GPUs on this node."""
         return max(0, self.gpus_total - self.gpus_alloc)
+
+    @property
+    def is_allocatable(self) -> bool:
+        """Whether Slurm can schedule new jobs onto this node."""
+        tokens = {part.upper() for part in self.state.split("+")}
+        return not (tokens & UNAVAILABLE_NODE_STATES)
 
 
 @dataclass(frozen=True)
@@ -101,6 +111,31 @@ class FinishedJob:
     total_cpu: str
     node_list: str
     work_dir: str
+
+
+@dataclass(frozen=True)
+class ClusterJob:
+    """One running or pending job on the target partition from cluster-wide `squeue`."""
+
+    job_id: str
+    user: str
+    name: str
+    state: str
+    node_list: str
+    gpus: int
+    time_left_seconds: int | None
+    reason: str
+
+
+@dataclass(frozen=True)
+class ClusterSnapshot:
+    """Batched cluster state returned from a single login-node SSH call."""
+
+    nodes: tuple[NodeStatus, ...]
+    qos: QosLimits
+    active: tuple[ActiveJob, ...]
+    quota: LustreQuota | None
+    cluster_jobs: tuple[ClusterJob, ...] = ()
 
 
 @dataclass(frozen=True)
