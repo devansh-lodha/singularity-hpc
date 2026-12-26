@@ -12,6 +12,7 @@ from singularity_hpc.parsers import (
     expand_slurm_log_path,
     format_slurm_time,
     parse_array_concurrency,
+    parse_gpu_releases,
     parse_log_probes,
     parse_lustre_quota,
     parse_mem_mib,
@@ -140,3 +141,16 @@ def test_time_mem_and_array_parsers() -> None:
         parse_slurm_time("forever")
     with pytest.raises(ValueError, match="invalid Slurm --array"):
         parse_array_concurrency("abc")
+
+
+def test_parse_gpu_releases_skips_unusable_rows_and_sorts() -> None:
+    """Only single-node GPU jobs with a finite remaining time count, soonest first."""
+    raw = (
+        "node2|gres/gpu:L40S:2|1-02:00:00\n"
+        "node1|gres/gpu:1|03:30:00\n"
+        "node1|N/A|00:10:00\n"
+        "node[1-2]|gres/gpu:2|01:00:00\n"
+        "node1|gres/gpu:1|UNLIMITED\n"
+        "garbage\n"
+    )
+    assert parse_gpu_releases(raw) == [("node1", 1, 12600), ("node2", 2, 93600)]

@@ -2,6 +2,12 @@
 
 All notable changes to `singularity-hpc` are documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- `info` prints one line on when GPUs free up: the next running-job releases by time limit (an upper bound, since jobs often end early) and the earliest moment a full QoS share of GPUs is free on one node.
+
 ## [0.1.0] - 2026-12-21
 
 ### Added

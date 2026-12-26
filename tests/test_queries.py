@@ -11,6 +11,7 @@ import singularity_hpc.queries as queries_mod
 from singularity_hpc.queries import (
     SECTION_MARKER,
     fetch_cluster_snapshot,
+    fetch_gpu_releases,
     fetch_qos_and_active,
     is_project_job,
     select_project_active,
@@ -97,3 +98,17 @@ def test_fetch_log_probes_generates_valid_bash(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(queries_mod, "capture_remote", fake_capture)
     queries_mod.fetch_log_probes(make_session(), ["/home/alice/logs/a b.out"])
     assert_valid_bash("\n".join(captured))
+
+
+def test_fetch_gpu_releases_uses_valid_read_only_squeue(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The release query is one plain `squeue` (valid bash) and its rows are parsed."""
+    seen: list[str] = []
+
+    def fake(_s: object, lines: list[str]) -> str:
+        seen.extend(lines)
+        return "node1|gres/gpu:L40S:1|02:00:00\n"
+
+    monkeypatch.setattr(queries_mod, "capture_remote", fake)
+    assert fetch_gpu_releases(make_session()) == [("node1", 1, 7200)]
+    assert_valid_bash("\n".join(seen))
+    assert seen == ["squeue -h -t R -o '%N|%b|%L'"]

@@ -329,6 +329,29 @@ def effective_active_usage(active_jobs: Sequence[ActiveJob]) -> tuple[int, int, 
     return cpus, gpus, count
 
 
+def parse_gpu_releases(text: str) -> list[tuple[str, int, int]]:
+    """Parse `squeue -h -t R -o '%N|%b|%L'` into `(node, gpus, seconds_left)`, soonest first.
+
+    Rows without a single plain node name, without GPUs, or with an unlimited or invalid
+    remaining time (`UNLIMITED`, `INVALID`) are skipped.
+    """
+    rows: list[tuple[str, int, int]] = []
+    for raw in text.splitlines():
+        parts = raw.strip().split("|")
+        if len(parts) != 3:  # noqa: PLR2004
+            continue
+        node, gres, left = (part.strip() for part in parts)
+        gpus = parse_gres_gpu_count(gres)
+        if not node or "[" in node or "," in node or gpus == 0:
+            continue
+        try:
+            seconds = parse_slurm_time(left)
+        except ValueError:
+            continue
+        rows.append((node, gpus, seconds))
+    return sorted(rows, key=lambda row: row[2])
+
+
 def parse_squeue(text: str) -> list[ActiveJob]:
     """Parse `squeue -h -O SQUEUE_FORMAT` output into `ActiveJob` records."""
     jobs: list[ActiveJob] = []

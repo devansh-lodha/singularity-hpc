@@ -11,6 +11,7 @@ from singularity_hpc.parsers import (
     PROBE_MARKER,
     SACCT_FIELDS,
     SQUEUE_FORMAT,
+    parse_gpu_releases,
     parse_log_probes,
     parse_lustre_quota,
     parse_nodes,
@@ -41,6 +42,7 @@ _QOS_CMD = (
     "sacctmgr -n -P show qos "
     "format=Name,MaxTRES,MaxTRESPU,MinTRES,MaxWall,MaxJobsPU,MaxSubmitPU,Flags"
 )
+_RUNNING_GPUS_CMD = "squeue -h -t R -o '%N|%b|%L'"
 _LFS_CMD = 'if command -v lfs >/dev/null 2>&1; then lfs quota -u "$USER" /iitgn || true; fi'
 
 
@@ -75,6 +77,11 @@ def fetch_cluster_snapshot(
     active = parse_squeue(parts[3])
     quota = parse_lustre_quota(parts[4])
     return nodes, qos, active, quota
+
+
+def fetch_gpu_releases(session: Session) -> list[tuple[str, int, int]]:
+    """Fetch every user's running GPU jobs as `(node, gpus, seconds_left)`, soonest first."""
+    return parse_gpu_releases(capture_remote(session, [_RUNNING_GPUS_CMD]))
 
 
 def fetch_qos_and_active(session: Session) -> tuple[QosLimits, list[ActiveJob]]:

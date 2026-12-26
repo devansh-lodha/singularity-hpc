@@ -4,20 +4,63 @@
 from __future__ import annotations
 
 import logging
+import subprocess
 from typing import TYPE_CHECKING
 
 from singularity_hpc.parsers import effective_active_usage, format_slurm_time
-from singularity_hpc.queries import fetch_cluster_snapshot
+from singularity_hpc.queries import fetch_cluster_snapshot, fetch_gpu_releases
 
 if TYPE_CHECKING:
     import argparse
 
+    from singularity_hpc.models import NodeStatus
     from singularity_hpc.ssh import Session
 
 QUOTA_WARN_RATIO = 0.75
 QUOTA_CRITICAL_RATIO = 0.85
 
 logger = logging.getLogger(__name__)
+
+
+MAX_RELEASES_SHOWN = 3
+
+
+def _seconds_until_free(
+    node: NodeStatus, releases: list[tuple[str, int, int]], want: int
+) -> int | None:
+    """Seconds until `want` GPUs are free together on `node` (0 now, `None` if never)."""
+    free = node.gpus_free
+    if free >= want:
+        return 0
+    for name, gpus, seconds in releases:
+        if name == node.name:
+            free += gpus
+            if free >= want:
+                return seconds
+    return None
+
+
+def format_gpu_releases(
+    nodes: list[NodeStatus], releases: list[tuple[str, int, int]], together: int | None
+) -> str | None:
+    """Summarise when running jobs' time limits free GPUs (upper bound: jobs often end sooner)."""
+    if not releases:
+        return None
+    soonest = ", ".join(
+        f"{node} +{gpus} in {format_slurm_time(seconds)}"
+        for node, gpus, seconds in releases[:MAX_RELEASES_SHOWN]
+    )
+    text = f"GPUs free up (by job time limits): {soonest}"
+    if together is not None and together > 1:
+        times = [
+            (t, n.name)
+            for n in nodes
+            if (t := _seconds_until_free(n, releases, together)) is not None
+        ]
+        if times and min(times)[0] > 0:
+            seconds, name = min(times)
+            text += f"; {together} on one node: {name} in {format_slurm_time(seconds)}"
+    return text
 
 
 def run_info(session: Session, _args: argparse.Namespace) -> None:
@@ -52,6 +95,14 @@ def run_info(session: Session, _args: argparse.Namespace) -> None:
             node.real_mem_mib / 1024.0,
             node.cpu_load,
         )
+
+    try:
+        releases_line = format_gpu_releases(nodes, fetch_gpu_releases(session), qos.max_gpus)
+    except subprocess.SubprocessError, OSError:
+        logger.warning("Could not read running jobs to estimate when GPUs free up")
+        releases_line = None
+    if releases_line is not None:
+        logger.info("%s", releases_line)
 
     wall = (
         format_slurm_time(qos.max_wall_seconds) if qos.max_wall_seconds is not None else "unlimited"
