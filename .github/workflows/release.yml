@@ -18,6 +18,13 @@ jobs:
           python-version: "3.14"
           enable-cache: true
       - run: uv sync --locked
+      - name: Verify tag matches package version
+        run: |
+          pkg_ver="$(uv run python -c 'import singularity_hpc; print(singularity_hpc.__version__)')"
+          if [ "${GITHUB_REF_NAME}" != "v${pkg_ver}" ]; then
+            echo "Tag ${GITHUB_REF_NAME} does not match package version v${pkg_ver}" >&2
+            exit 1
+          fi
       - run: uv run ruff format --check
       - run: uv run ruff check
       - run: uv run ty check

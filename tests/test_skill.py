@@ -5,8 +5,10 @@ from __future__ import annotations
 
 import json
 import re
+import tomllib
 from pathlib import Path
 
+from singularity_hpc import __version__
 from singularity_hpc.config import load_config
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -23,6 +25,16 @@ def test_skill_md_frontmatter_and_references() -> None:
 
     for rel in re.findall(r"`(references/[a-zA-Z0-9._-]+)`", content):
         assert (REPO_ROOT / rel).is_file(), f"missing referenced file: {rel}"
+
+
+def test_version_matches_across_pyproject_package_and_skill() -> None:
+    """SemVer stays synchronized across `pyproject.toml`, `__init__.py`, and `SKILL.md`."""
+    pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    version = pyproject["project"]["version"]
+    assert re.fullmatch(r"\d+\.\d+\.\d+", version)
+    assert __version__ == version
+    skill = (REPO_ROOT / "SKILL.md").read_text(encoding="utf-8")
+    assert f'version: "{version}"' in skill
 
 
 def test_claude_settings_permission_invariants() -> None:

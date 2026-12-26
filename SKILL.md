@@ -5,7 +5,7 @@ license: MIT
 compatibility: Requires OpenSSH client (`ssh`), IIT Gandhinagar campus network or ISTF VPN access, and `uv` (or Python 3.14+).
 metadata:
   author: devansh-lodha
-  version: "0.1.0"
+  version: "0.2.0"
   cluster: iit-gandhinagar-singularity
 ---
 
